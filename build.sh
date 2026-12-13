@@ -66,7 +66,7 @@ if [ ! -x "$APKSIGNER_BIN" ]; then
 fi
 echo "[OK] apksigner: $APKSIGNER_BIN"
 
-# 7. Проверка свободного места (минимум ~800 МБ)
+# 7. Проверка свободного места
 FREE_KB=$(df -k . | awk 'NR==2 {print $4}')
 FREE_MB=$((FREE_KB / 1024))
 echo "[OK] Свободно памяти на диске: ${FREE_MB} МБ"
@@ -80,7 +80,18 @@ if [ ! -f "local.properties" ] && [ -d "$SDK_DIR" ]; then
   echo "[OK] Создан local.properties -> $SDK_DIR"
 fi
 
-# 8. Сборка проекта
+# Gradle debug build использует именно этот файл (app/build.gradle.kts).
+# Создаём его ДО assembleDebug, иначе Gradle не сможет подписать APK.
+KEYSTORE_FILE="debug.keystore"
+if [ ! -f "$KEYSTORE_FILE" ]; then
+  echo ">>> Генерация debug.keystore до сборки..."
+  keytool -genkey -v -keystore "$KEYSTORE_FILE" \
+    -storepass android -alias androiddebugkey -keypass android \
+    -keyalg RSA -keysize 2048 -validity 10000 \
+    -dname "CN=Android Debug,O=Android,C=US"
+fi
+
+# 8. Сборка APK
 echo ""
 echo ">>> Запуск Gradle assembleDebug..."
 $GRADLE_CMD assembleDebug --no-daemon --max-workers=2 $AAPT2_FLAG
@@ -91,20 +102,7 @@ if [ ! -f "$UNSIGNED_OR_DEBUG_APK" ]; then
   exit 1
 fi
 
-# 9. Подпись APK
-KEYSTORE_FILE="nexasearch-debug.keystore"
-if [ ! -f "$KEYSTORE_FILE" ]; then
-  if [ -f "debug.keystore" ]; then
-    KEYSTORE_FILE="debug.keystore"
-  else
-    echo ">>> Генерация ключа подписи..."
-    keytool -genkey -v -keystore "$KEYSTORE_FILE" \
-      -storepass android -alias androiddebugkey -keypass android \
-      -keyalg RSA -keysize 2048 -validity 10000 \
-      -dname "CN=NexaSearch,O=NexaSearch,C=RU"
-  fi
-fi
-
+# 9. Копирование и подпись тем же ключом, которым подписывает Gradle
 OUTPUT_APK="NexaSearch.apk"
 cp "$UNSIGNED_OR_DEBUG_APK" "$OUTPUT_APK"
 
