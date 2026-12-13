@@ -87,7 +87,7 @@ if [ ! -f "$KEYSTORE_FILE" ]; then
   echo ">>> Генерация debug.keystore до сборки..."
   keytool -genkey -v -keystore "$KEYSTORE_FILE" \
     -storepass android -alias androiddebugkey -keypass android \
-    -keyalg RSA -keysize 2048 -validity 10000 \
+    -noprompt -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=Android Debug,O=Android,C=US"
 fi
 
@@ -102,17 +102,10 @@ if [ ! -f "$UNSIGNED_OR_DEBUG_APK" ]; then
   exit 1
 fi
 
-# 9. Копирование и подпись тем же ключом, которым подписывает Gradle
+# 9. Gradle уже подписал APK через debugConfig и debug.keystore.
+# Повторно подписывать APK не нужно.
 OUTPUT_APK="NexaSearch.apk"
 cp "$UNSIGNED_OR_DEBUG_APK" "$OUTPUT_APK"
-
-echo ">>> Подпись APK..."
-"$APKSIGNER_BIN" sign \
-  --ks "$KEYSTORE_FILE" \
-  --ks-pass pass:android \
-  --ks-key-alias androiddebugkey \
-  --key-pass pass:android \
-  "$OUTPUT_APK"
 
 # 10. Проверка подписи и целостности архива
 echo ">>> Проверка целостности и подписи APK..."
