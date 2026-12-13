@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">NexaSearch</string>
+    <string name="app_tagline">Быстрый и приватный мобильный браузер</string>
+    <string name="search_hint">Поиск или веб-адрес</string>
+    <string name="action_back">Назад</string>
+    <string name="action_forward">Вперёд</string>
+    <string name="action_home">Домой</string>
+    <string name="action_tabs">Вкладки</string>
+    <string name="action_menu">Меню</string>
+    <string name="action_refresh">Обновить</string>
+    <string name="action_stop">Остановить</string>
+    <string name="action_share">Поделиться</string>
+    <string name="action_qr">QR-код</string>
+    <string name="download_channel_name">Загрузки NexaSearch</string>
+    <string name="download_channel_desc">Уведомления о ходе и завершении скачивания файлов</string>
+</resources>

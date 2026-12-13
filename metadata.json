@@ -1,0 +1,6 @@
+{
+  "name": "NexaSearch",
+  "description": "Современный мобильный интернет-браузер на Android с Nexa Island, вкладками, менеджером загрузок, QR-сканером, приватностью и гибкой настройкой.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
