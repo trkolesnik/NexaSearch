@@ -23,7 +23,6 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -90,7 +89,6 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.db.ExtensionEntity
 import com.example.manager.WebAppInstallHelper
-import com.example.ui.browser.NexaPullToRefreshLayout
 import com.example.ui.browser.NexaWebScripts
 import com.example.ui.theme.NexaSearchTheme
 import com.example.ui.theme.NexaSecureGreen
@@ -189,7 +187,6 @@ private fun WebAppContent(
     var isLoading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
-    var pullFraction by remember { mutableFloatStateOf(0f) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
@@ -225,6 +222,10 @@ private fun WebAppContent(
                 builtInZoomControls = true
                 displayZoomControls = false
                 textZoom = pageTextZoom
+                @Suppress("DEPRECATION")
+                allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                allowUniversalAccessFromFileURLs = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 setSupportMultipleWindows(true)
             }
@@ -504,13 +505,16 @@ private fun WebAppContent(
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(
                     factory = { ctx ->
-                        NexaPullToRefreshLayout(
-                            context = ctx,
-                            canPull = { webView.scrollY <= 0 && !webView.canScrollVertically(-1) && !isLoading },
-                            onPullFraction = { pullFraction = it },
-                            onRefreshTriggered = { webView.reload() }
-                        ).also { frame ->
+                        android.widget.FrameLayout(ctx).also { frame ->
+                            webView.overScrollMode = View.OVER_SCROLL_NEVER
                             (webView.parent as? ViewGroup)?.removeView(webView)
+                            frame.addView(webView)
+                        }
+                    },
+                    update = { frame ->
+                        if (webView.parent !== frame) {
+                            (webView.parent as? ViewGroup)?.removeView(webView)
+                            frame.removeAllViews()
                             frame.addView(webView)
                         }
                     },

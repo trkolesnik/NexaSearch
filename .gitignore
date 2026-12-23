@@ -16,4 +16,6 @@
 local.properties
 .env
 debug.keystore
+nexasearch-debug.keystore
+dist/
 .android-preview/

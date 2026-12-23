@@ -128,13 +128,13 @@ fun ExtensionsScreen(
                             )
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                text = "Установка компьютерных расширений и скриптов",
+                                text = "Расширения и скрипты",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Text(
-                            text = "Поддерживаются пакеты ПК-расширений (.crx / .zip с контент-скриптами и стилями) и пользовательские скрипты (.user.js).",
+                            text = "Поддерживаются архивы .crx и .zip, а также пользовательские скрипты .user.js.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -191,7 +191,7 @@ fun ExtensionsScreen(
             if (customExtensions.isNotEmpty()) {
                 item {
                     Text(
-                        text = "Установленные с ПК и скрипты (${customExtensions.size})",
+                        text = "Установленные (${customExtensions.size})",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(top = 4.dp)
@@ -208,7 +208,7 @@ fun ExtensionsScreen(
 
             item {
                 Text(
-                    text = "Обычные расширения (${builtInExtensions.size})",
+                    text = "Встроенные (${builtInExtensions.size})",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(top = 4.dp)

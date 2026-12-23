@@ -1,0 +1,73 @@
+name: Build Debug APK
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-debug-apk:
+    name: Build & Test Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare ephemeral debug keystore
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.DEBUG_KEYSTORE_PASSWORD || 'android' }}
+          KEY_ALIAS: ${{ secrets.DEBUG_KEY_ALIAS || 'androiddebugkey' }}
+          KEY_PASS: ${{ secrets.DEBUG_KEY_PASSWORD || 'android' }}
+        run: |
+          if [ ! -f debug.keystore ]; then
+            if [ -n "$DEBUG_KEYSTORE_B64" ]; then
+              echo "$DEBUG_KEYSTORE_B64" | base64 --decode > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass "$STORE_PASS" \
+                -alias "$KEY_ALIAS" \
+                -keypass "$KEY_PASS" \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=NexaSearch,C=RU"
+            fi
+          fi
+
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Copy Debug APK for artifact upload
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/NexaSearch-debug.apk
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NexaSearch-debug-apk
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            dist/NexaSearch-debug.apk
+          if-no-files-found: error
+          retention-days: 30

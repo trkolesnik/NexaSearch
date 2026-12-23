@@ -137,6 +137,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -181,6 +182,7 @@ fun NexaAddressBar(
     onVoiceSearch: () -> Unit,
     onExitIncognito: () -> Unit,
     onSwitchTab: (Int) -> Unit = {},
+    showStatusBarPadding: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
@@ -215,7 +217,7 @@ fun NexaAddressBar(
         modifier = modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
+            .then(if (showStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Surface(
@@ -1494,8 +1496,9 @@ fun NexaBrowserMenuSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 14.dp)
-                .padding(bottom = 22.dp)
+                .padding(bottom = 24.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1506,7 +1509,7 @@ fun NexaBrowserMenuSheet(
                 NexaLogoMark(size = 28.dp, animated = false)
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "Меню NexaSearch",
+                    text = "Меню",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
@@ -1560,20 +1563,20 @@ fun NexaBrowserMenuSheet(
 
             Spacer(Modifier.height(10.dp))
 
-            // Prominent AmneziaWG VPN Quick Access Card (always visible without scrolling)
+            // Prominent Nexa VPN Quick Access Card (always visible without scrolling)
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = if (isVpnConnected) {
                     NexaSecureGreen.copy(alpha = 0.16f)
                 } else {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    MaterialTheme.colorScheme.surfaceContainerHigh
                 },
                 border = BorderStroke(
                     width = 1.dp,
                     color = if (isVpnConnected) {
                         NexaSecureGreen.copy(alpha = 0.55f)
                     } else {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.36f)
                     }
                 ),
                 modifier = Modifier
@@ -1601,7 +1604,7 @@ fun NexaBrowserMenuSheet(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.VpnLock,
-                                contentDescription = "AmneziaWG VPN",
+                                contentDescription = "Nexa VPN",
                                 tint = if (isVpnConnected) NexaSecureGreen else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -1610,7 +1613,7 @@ fun NexaBrowserMenuSheet(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "AmneziaWG VPN",
+                            text = "Nexa VPN",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -1678,7 +1681,7 @@ fun NexaBrowserMenuSheet(
                     }
                 }
 
-                // Row 3: Пароли, AmneziaWG VPN, Перевести
+                // Row 3: Пароли, VPN, Перевести
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     MenuGridTile(Icons.Rounded.Key, "Пароли", modifier = Modifier.weight(1f)) {
                         onDismiss(); onOpenPasswords()
@@ -1815,7 +1818,7 @@ fun NexaBrowserMenuSheet(
                     }
                     MenuGridTile(
                         icon = Icons.AutoMirrored.Rounded.AddToHomeScreen,
-                        label = "На экран",
+                        label = "Как приложение",
                         enabled = !tab.isHomePage,
                         modifier = Modifier
                             .weight(1f)
@@ -1994,12 +1997,12 @@ private fun MenuGridTile(
 ) {
     val bgColor = when {
         highlighted -> MaterialTheme.colorScheme.primaryContainer
-        enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f)
+        enabled -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
     val fgColor = when {
-        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f)
-        highlighted -> MaterialTheme.colorScheme.onPrimaryContainer
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.36f)
+        highlighted -> if (bgColor.luminance() > 0.45f) Color(0xFF11131A) else Color(0xFFF6F7FB)
         else -> MaterialTheme.colorScheme.onSurface
     }
 

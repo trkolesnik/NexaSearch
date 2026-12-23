@@ -82,68 +82,24 @@ import com.example.ui.theme.NexaWarningAmber
 fun NexaLogoMark(
     modifier: Modifier = Modifier,
     size: Dp = 56.dp,
-    animated: Boolean = true
+    @Suppress("UNUSED_PARAMETER") animated: Boolean = false
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "nexa_logo")
-    val orbitAngle by if (animated) {
-        infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(7000, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "orbit"
+    val corner = (size * 0.24f).coerceAtLeast(6.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(corner))
+            .background(Color(0xFF131B2E))
+    ) {
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.img_nexa_logo_fg),
+            contentDescription = "Логотип NexaSearch",
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(size * 0.12f)
         )
-    } else {
-        remember { mutableStateOf(30f) }
-    }
-
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
-
-    Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val cx = w / 2f
-        val cy = h / 2f
-        val r = minOf(w, h) * 0.34f
-
-        val brush = Brush.linearGradient(
-            colors = listOf(primary, secondary, Color(0xFF38BDF8)),
-            start = Offset(0f, 0f),
-            end = Offset(w, h)
-        )
-
-        drawCircle(
-            brush = brush,
-            radius = r * 1.15f,
-            style = Stroke(width = w * 0.055f)
-        )
-
-        rotate(degrees = -28f + (if (animated) orbitAngle * 0.12f else 0f), pivot = Offset(cx, cy)) {
-            drawOval(
-                brush = brush,
-                topLeft = Offset(cx - r * 1.38f, cy - r * 0.56f),
-                size = androidx.compose.ui.geometry.Size(r * 2.76f, r * 1.12f),
-                style = Stroke(width = w * 0.05f, cap = StrokeCap.Round)
-            )
-        }
-
-        val starPath = Path().apply {
-            val outer = r * 0.92f
-            val inner = r * 0.24f
-            moveTo(cx, cy - outer)
-            lineTo(cx + inner, cy - inner)
-            lineTo(cx + outer, cy)
-            lineTo(cx + inner, cy + inner)
-            lineTo(cx, cy + outer)
-            lineTo(cx - inner, cy + inner)
-            lineTo(cx - outer, cy)
-            lineTo(cx - inner, cy - inner)
-            close()
-        }
-        drawPath(path = starPath, brush = brush)
     }
 }
 
@@ -151,40 +107,32 @@ fun NexaLogoMark(
 fun NexaSplashOverlay(visible: Boolean) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(200)),
-        exit = fadeOut(tween(450))
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(360))
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color(0xFF0A0C1B),
-                            Color(0xFF141836),
-                            Color(0xFF0B0D18)
-                        )
-                    )
-                ),
+                .background(MaterialTheme.colorScheme.background),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                NexaLogoMark(size = 96.dp, animated = true)
-                Spacer(Modifier.height(20.dp))
+                NexaLogoMark(size = 88.dp, animated = false)
+                Spacer(Modifier.height(18.dp))
                 Text(
                     text = "NexaSearch",
                     style = MaterialTheme.typography.headlineMedium,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onBackground,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = "Быстрый мобильный браузер",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFFA5B4FC)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

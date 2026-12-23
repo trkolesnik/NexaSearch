@@ -232,10 +232,17 @@ fun StartPageScreen(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(
-                                    Color(0xFF0A0C1B).copy(alpha = 0.25f),
-                                    Color(0xFF0A0C1B).copy(alpha = 0.56f)
-                                )
+                                if (isDarkTheme) {
+                                    listOf(
+                                        Color(0xFF0A0C1B).copy(alpha = 0.25f),
+                                        Color(0xFF0A0C1B).copy(alpha = 0.56f)
+                                    )
+                                } else {
+                                    listOf(
+                                        Color(0xFF0A0C1B).copy(alpha = 0.10f),
+                                        Color(0xFF0A0C1B).copy(alpha = 0.26f)
+                                    )
+                                }
                             )
                         )
                 )
@@ -329,7 +336,7 @@ fun StartPageScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    "История, поисковые запросы и сессионные cookies очищаются при выходе. Обычные вкладки сохраняются.",
+                                    "История и сессионные cookies очищаются после закрытия. Обычные вкладки остаются на месте.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color(0xFFD8B4FE)
                                 )
@@ -812,9 +819,9 @@ fun StartPageScreen(
 private fun MinimalGradientBackdrop(isDarkTheme: Boolean) {
     val colors = if (isDarkTheme) {
         listOf(
-            Color(0xFF0E132B),
-            Color(0xFF1F1C47),
-            Color(0xFF10172A)
+            Color(0xFF0E1016),
+            Color(0xFF171C2B),
+            Color(0xFF10131C)
         )
     } else {
         listOf(

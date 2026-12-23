@@ -43,8 +43,9 @@ import com.example.data.db.SitePermissionEntity
 import com.example.data.db.TabEntity
 import com.example.data.prefs.SearchEngine
 import com.example.data.prefs.SettingsManager
-import com.example.data.prefs.WebThemeMode
 import com.example.manager.AdBlockManager
+import com.example.manager.GoogleAuthManager
+import com.example.manager.GoogleAccountSession
 import com.example.manager.AdBlockStats
 import com.example.manager.BlockedCategory
 import com.example.manager.BlockedRequestEntry
@@ -61,9 +62,10 @@ import com.example.manager.SearchSuggestion
 import com.example.manager.SuggestionSource
 import com.example.manager.TranslationLanguage
 import com.example.manager.TranslationManager
+import com.example.manager.WebAppInstallHelper
 import com.example.manager.WebViewPoolManager
-import com.example.ui.browser.NexaPullToRefreshLayout
 import com.example.ui.browser.NexaWebScripts
+import com.example.ui.viewmodel.ChromeScrollVisibilityTracker
 import com.example.ui.components.AutofillSuggestionBar
 import com.example.ui.components.LanguagePickerDialog
 import com.example.ui.components.NexaBottomBar
@@ -82,6 +84,7 @@ import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.ExtensionsScreen
 import com.example.ui.screens.PasswordsScreen
 import com.example.ui.theme.NexaSearchTheme
+import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.BrowserViewModel
 import com.example.vpn.AwgConfigParser
 import com.example.vpn.NexaVpnManager
@@ -472,8 +475,9 @@ class NexaBrowserUnitTest {
         val vm = BrowserViewModel(app)
         waitUntil { vm.activeTab.value != null }
 
-        // Default website theme syncs with system/app
-        assertEquals(WebThemeMode.MATCH_APP, vm.settings.value.webThemeMode)
+        // Appearance supports strictly Light, Dark, and System default (SYSTEM)
+        assertEquals(listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK), ThemeMode.entries)
+        assertEquals(ThemeMode.SYSTEM, vm.settings.value.themeMode)
 
         // Destination backstack: BROWSER -> SETTINGS -> PASSWORDS -> SETTINGS -> BROWSER
         vm.navigateTo(AppDestination.SETTINGS)
@@ -942,14 +946,16 @@ class NexaBrowserUnitTest {
         waitUntil { vm.activeTab.value?.id == tab2 }
         assertEquals(tab2, vm.activeTab.value?.id)
 
-        val darkJsFallback = NexaWebScripts.buildColorSchemeSyncJs(isDark = true, allowCssFallback = true)
-        assertTrue(darkJsFallback.contains("__nexaDesiredDark = true"))
-        assertTrue(darkJsFallback.contains("colorScheme = targetScheme"))
-        assertTrue(darkJsFallback.contains("__nexa_fallback_dark_css"))
+        val darkJs = NexaWebScripts.buildColorSchemeSyncJs(isDark = true)
+        assertTrue(darkJs.contains("__nexaDesiredDark = true"))
+        assertTrue(darkJs.contains("prefers-color-scheme"))
+        assertTrue(darkJs.contains("oldFallback.remove()"))
+        assertFalse(darkJs.contains("filter:invert"))
 
-        val lightJs = NexaWebScripts.buildColorSchemeSyncJs(isDark = false, allowCssFallback = true)
+        val lightJs = NexaWebScripts.buildColorSchemeSyncJs(isDark = false)
         assertTrue(lightJs.contains("__nexaDesiredDark = false"))
-        assertTrue(lightJs.contains("colorScheme = targetScheme"))
+        assertTrue(lightJs.contains("oldUxStyle.remove()"))
+        assertFalse(lightJs.contains("filter:invert"))
 
         val autofillEmptyOnly = NexaWebScripts.buildAutofillJs("user@mail.ru", "pass123", onlyIfEmpty = true)
         assertTrue(autofillEmptyOnly.contains("if (true && pwdEl.value"))
@@ -1081,57 +1087,94 @@ class NexaBrowserUnitTest {
     }
 
     @Test
-    fun `pull to refresh blocks scroll-up momentum and triggers only from rest at top`() {
-        var canPullFlag = true
-        var lastFraction = 0f
-        var refreshedCount = 0
-        val ptr = NexaPullToRefreshLayout(
-            context = context,
-            canPull = { canPullFlag },
-            onPullFraction = { lastFraction = it },
-            onRefreshTriggered = { refreshedCount++ }
+    fun `chrome scroll visibility tracker hides smoothly with hysteresis and resets at top`() {
+        val tracker = ChromeScrollVisibilityTracker()
+        assertTrue(tracker.isVisible)
+
+        // Small jitter and scroll near top must keep address bar visible
+        assertTrue(tracker.onScroll(scrollY = 20, deltaY = 80, enabled = true, nowMs = 1000L))
+        assertTrue(tracker.onScroll(scrollY = 200, deltaY = 2, enabled = true, nowMs = 1100L))
+        assertTrue(tracker.onScroll(scrollY = 220, deltaY = 30, enabled = true, nowMs = 1200L))
+
+        // Sustained downward scroll past threshold hides bars
+        assertFalse(tracker.onScroll(scrollY = 280, deltaY = 40, enabled = true, nowMs = 1300L))
+
+        // During transition cooldown, resize bounce must NOT flicker bars back immediately
+        assertFalse(tracker.onScroll(scrollY = 220, deltaY = -60, enabled = true, nowMs = 1400L))
+
+        // After cooldown, sustained upward scroll reveals bars cleanly
+        assertTrue(tracker.onScroll(scrollY = 180, deltaY = -48, enabled = true, nowMs = 1700L))
+
+        // Hide again, then returning to top always restores visibility
+        assertFalse(tracker.onScroll(scrollY = 300, deltaY = 80, enabled = true, nowMs = 2100L))
+        assertTrue(tracker.onScroll(scrollY = 10, deltaY = -20, enabled = true, nowMs = 2200L))
+
+        // Disabled auto-hide keeps bars permanently visible
+        assertTrue(tracker.onScroll(scrollY = 600, deltaY = 150, enabled = false, nowMs = 3000L))
+
+        // Reset restores visible state for tab switch
+        assertFalse(tracker.onScroll(scrollY = 600, deltaY = 120, enabled = true, nowMs = 3500L))
+        tracker.reset()
+        assertTrue(tracker.isVisible)
+    }
+
+    @Test
+    fun `google auth manager validates client id encrypts session and maps errors cleanly`() {
+        val crypto = PasswordCryptoHelper(context)
+        val manager = GoogleAuthManager(context, crypto, serverClientIdProvider = { "" })
+
+        assertFalse(manager.isConfigured())
+        assertFalse(GoogleAuthManager.isValidClientId(""))
+        assertFalse(GoogleAuthManager.isValidClientId("YOUR_CLIENT_ID.apps.googleusercontent.com"))
+        assertTrue(GoogleAuthManager.isValidClientId("123456-abc.apps.googleusercontent.com"))
+
+        // Save, reload, and clear encrypted session metadata (no passwords/OTP stored)
+        val futureExp = System.currentTimeMillis() + 3_600_000L
+        val session = GoogleAccountSession(
+            accountId = "sub_123",
+            email = "user@example.com",
+            displayName = "Test User",
+            photoUrl = null,
+            expiresAtMs = futureExp
         )
+        manager.saveSession(session)
+        val loaded = manager.loadSession()
+        assertNotNull(loaded)
+        assertEquals("sub_123", loaded?.accountId)
+        assertEquals("user@example.com", loaded?.email)
+        assertEquals("Test User", loaded?.displayName)
+        assertFalse(loaded!!.isExpired())
+        assertTrue(loaded.isExpired(futureExp + 1000L))
+        manager.clearSession()
+        assertNull(manager.loadSession())
 
-        // 1. Immediately after scroll changed (scroll-up momentum): must NOT intercept
-        ptr.notifyWebScrollChanged()
-        val now = SystemClock.uptimeMillis()
-        val downImmediate = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 200f, 100f, 0)
-        val moveImmediate = MotionEvent.obtain(now, now + 20, MotionEvent.ACTION_MOVE, 200f, 450f, 0)
-        assertFalse(ptr.onInterceptTouchEvent(downImmediate))
-        assertFalse(ptr.onInterceptTouchEvent(moveImmediate))
-        assertEquals(0, refreshedCount)
-        downImmediate.recycle()
-        moveImmediate.recycle()
+        // JWT claim parsing
+        val payload = android.util.Base64.encodeToString(
+            """{"sub":"g-42","email":"dev@example.com","name":"Dev","exp":1893456000}""".toByteArray(),
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+        )
+        val claims = GoogleAuthManager.parseJwtClaims("header.$payload.sig")
+        assertEquals("g-42", claims.subject)
+        assertEquals("dev@example.com", claims.email)
+        assertEquals("Dev", claims.name)
+        assertEquals(1893456000L, claims.expiresAtEpochSec)
 
-        // 2. When canPull is false (e.g. IME open or inner scrollable drawer): must NOT intercept
-        ShadowSystemClock.advanceBy(Duration.ofMillis(400))
-        canPullFlag = false
-        val futureBase = SystemClock.uptimeMillis()
-        val downBlocked = MotionEvent.obtain(futureBase, futureBase, MotionEvent.ACTION_DOWN, 200f, 100f, 0)
-        val moveBlocked = MotionEvent.obtain(futureBase, futureBase + 20, MotionEvent.ACTION_MOVE, 200f, 450f, 0)
-        assertFalse(ptr.onInterceptTouchEvent(downBlocked))
-        assertFalse(ptr.onInterceptTouchEvent(moveBlocked))
-        downBlocked.recycle()
-        moveBlocked.recycle()
-
-        // 3. After cooldown at rest & canPull == true, vertical downward drag triggers refresh once
-        ShadowSystemClock.advanceBy(Duration.ofMillis(400))
-        canPullFlag = true
-        val restBase = SystemClock.uptimeMillis()
-        val downRest = MotionEvent.obtain(restBase, restBase, MotionEvent.ACTION_DOWN, 200f, 100f, 0)
-        val moveIntercept = MotionEvent.obtain(restBase, restBase + 20, MotionEvent.ACTION_MOVE, 200f, 220f, 0)
-        assertFalse(ptr.onInterceptTouchEvent(downRest))
-        assertTrue(ptr.onInterceptTouchEvent(moveIntercept))
-        val movePullDeep = MotionEvent.obtain(restBase, restBase + 40, MotionEvent.ACTION_MOVE, 200f, 820f, 0)
-        assertTrue(ptr.onTouchEvent(movePullDeep))
-        assertTrue(lastFraction >= 1f)
-        val upRest = MotionEvent.obtain(restBase, restBase + 60, MotionEvent.ACTION_UP, 200f, 820f, 0)
-        ptr.onTouchEvent(upRest)
-        assertEquals(1, refreshedCount)
-        downRest.recycle()
-        moveIntercept.recycle()
-        movePullDeep.recycle()
-        upRest.recycle()
+        // Error mapping produces localized Russian guidance
+        assertTrue(
+            GoogleAuthManager.mapCredentialError(
+                androidx.credentials.exceptions.GetCredentialCancellationException("cancelled")
+            ).contains("отменён")
+        )
+        assertTrue(
+            GoogleAuthManager.mapCredentialError(
+                androidx.credentials.exceptions.NoCredentialException("none")
+            ).contains("Passkey")
+        )
+        assertTrue(
+            GoogleAuthManager.mapCredentialError(
+                java.net.UnknownHostException("offline")
+            ).contains("сети")
+        )
     }
 
     @Test
@@ -1305,7 +1348,7 @@ class NexaBrowserUnitTest {
     }
 
     @Test
-    fun `amneziawg parser validates all 9 bundled portal configs masks keys and rejects invalid conf`() {
+    fun `vpn parser validates all 9 bundled configs avoids technical leaks and rejects invalid conf`() {
         val manager = NexaVpnManager(context, PasswordCryptoHelper(context))
         val servers = manager.state.value.servers
         assertEquals(9, servers.size)
@@ -1313,12 +1356,17 @@ class NexaBrowserUnitTest {
             "nl_free_245", "ch_free_12", "pl_free_5", "ro_free_30",
             "us_free_122", "ca_free_21", "jp_free_33", "sg_free_21", "mx_free_14"
         )
+        val ipRegex = Regex("\\b\\d{1,3}(?:\\.\\d{1,3}){3}\\b")
         expectedIds.forEach { expectedId ->
             val found = servers.firstOrNull { it.id == expectedId }
             assertNotNull("Expected bundled server $expectedId", found)
             assertTrue(found!!.endpointHost.isNotBlank())
             assertTrue(found.endpointPort > 0)
-            assertTrue(found.obfuscationSummary.contains("AmneziaWG"))
+            assertEquals("Усиленная маскировка трафика", found.obfuscationSummary)
+            assertFalse(found.obfuscationSummary.contains("AmneziaWG", ignoreCase = true))
+            assertFalse(found.obfuscationSummary.contains("Jc="))
+            assertFalse(ipRegex.containsMatchIn(found.obfuscationSummary))
+            assertFalse(ipRegex.containsMatchIn(found.serverCode))
         }
 
         val sampleAwg = """
@@ -1333,18 +1381,20 @@ class NexaBrowserUnitTest {
             I1 = <b 0xc7000000>
             [Peer]
             PublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=
-            Endpoint = 185.107.56.11:51820
+            Endpoint = 198.51.100.1:51820
             AllowedIPs = 0.0.0.0/0
         """.trimIndent()
         val parsed = AwgConfigParser.parseAndValidate(sampleAwg)
         assertTrue(parsed.isSuccess)
         val info = parsed.getOrThrow()
         assertEquals("TEST-AWG#1", info.serverCode)
-        assertEquals("185.107.56.11", info.endpointHost)
+        assertEquals("198.51.100.1", info.endpointHost)
         assertEquals(51820, info.endpointPort)
         assertTrue(info.hasAmneziaParams)
-        assertTrue(info.obfuscationSummary.contains("Jc=6"))
-        assertTrue(info.obfuscationSummary.contains("CPS I1"))
+        assertEquals("Усиленная маскировка трафика", info.obfuscationSummary)
+
+        val unnamed = AwgConfigParser.parseAndValidate(sampleAwg.lineSequence().drop(1).joinToString("\n")).getOrThrow()
+        assertEquals("Мой сервер", unnamed.serverCode)
 
         val masked = AwgConfigParser.maskKey("sSecretKey123456789XYZ=")
         assertFalse(masked.contains("SecretKey123456789"))
@@ -1403,14 +1453,13 @@ class NexaBrowserUnitTest {
         assertEquals("de", settingsMgr.settingsFlow.first().translationSourceLang)
         settingsMgr.updateTranslationSourceLang("auto")
 
-        val darkJs = NexaWebScripts.buildColorSchemeSyncJs(isDark = true, allowCssFallback = true)
-        assertTrue(darkJs.contains("__nexa_dark_ux_css"))
-        assertTrue(darkJs.contains("#8B5CF6"))
-        assertTrue(darkJs.contains("captcha"))
-        assertTrue(darkJs.contains("isLightComputedBg"))
+        val darkJs = NexaWebScripts.buildColorSchemeSyncJs(isDark = true)
+        assertTrue(darkJs.contains("__nexaDesiredDark = true"))
         assertTrue(darkJs.contains("prefers-color-scheme"))
-        assertTrue(darkJs.contains("__nexaApplyThemeSync"))
+        assertFalse(darkJs.contains("filter:invert"))
+        assertFalse(darkJs.contains("#8B5CF6"))
 
+        assertTrue(NexaWebScripts.KEYBOARD_AND_SCROLL_HELPER_JS.contains("overscroll-behavior-y: none"))
         assertTrue(NexaWebScripts.KEYBOARD_AND_SCROLL_HELPER_JS.contains("__nexaEnsureFocusedVisible"))
         assertTrue(NexaWebScripts.KEYBOARD_AND_SCROLL_HELPER_JS.contains("IFRAME"))
         assertTrue(NexaWebScripts.ENSURE_FOCUSED_INPUT_VISIBLE_JS.contains("__nexaEnsureFocusedVisible"))
@@ -1498,6 +1547,60 @@ class NexaBrowserUnitTest {
         composeTestRule.onNodeWithTag("menu_vpn_banner").assertIsDisplayed().performClick()
         composeTestRule.onNodeWithTag("menu_vpn_tile").assertIsDisplayed().performClick()
         assertEquals(2, vpnClicks)
+    }
+
+    @Test
+    fun `webapp install helper parses metadata manifest builds standalone intent and adaptive icon`() {
+        val rawJs = "\"{\\\"title\\\":\\\"GitHub\\\",\\\"siteName\\\":\\\"GitHub\\\",\\\"manifestUrl\\\":\\\"/manifest.json\\\",\\\"iconUrl\\\":\\\"/favicon.png\\\",\\\"themeColor\\\":\\\"#24292f\\\"}\""
+        val initial = WebAppInstallHelper.parseExtractedWebAppMeta(
+            pageUrl = "https://github.com/trending",
+            fallbackTitle = "Trending",
+            rawJsResult = rawJs
+        )
+        assertEquals("GitHub", initial.appName)
+        assertEquals("github.com", initial.host)
+        assertEquals("https://github.com/manifest.json", initial.manifestUrl)
+        assertEquals("https://github.com/favicon.png", initial.iconUrl)
+        assertEquals(AndroidColor.parseColor("#24292f"), initial.themeColor)
+
+        val manifestJson = """
+            {
+              "name": "GitHub Mobile Web",
+              "short_name": "GitHub",
+              "start_url": "/?source=pwa",
+              "theme_color": "rgb(18, 22, 30)",
+              "icons": [
+                {"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+              ]
+            }
+        """.trimIndent()
+        val resolved = WebAppInstallHelper.parseManifestJson(
+            manifestJson = manifestJson,
+            manifestUrl = "https://github.com/manifest.json",
+            currentMeta = initial
+        )
+        assertEquals("https://github.com/?source=pwa", resolved.startUrl)
+        assertEquals("https://github.com/icons/icon-512.png", resolved.iconUrl)
+        assertEquals(AndroidColor.rgb(18, 22, 30), resolved.themeColor)
+
+        val intent = WebAppInstallHelper.buildLaunchIntent(
+            context = context,
+            startUrl = resolved.startUrl,
+            title = resolved.appName,
+            themeColor = resolved.themeColor
+        )
+        assertEquals(WebAppInstallHelper.ACTION_LAUNCH_WEBAPP, intent.action)
+        assertEquals(WebAppActivity::class.java.name, intent.component?.className)
+        assertEquals("https://github.com/?source=pwa", intent.getStringExtra(WebAppInstallHelper.EXTRA_WEBAPP_URL))
+
+        val badge = WebAppInstallHelper.buildAdaptiveShortcutBitmap(
+            iconBitmap = null,
+            appName = "GitHub",
+            accentColor = AndroidColor.parseColor("#4F46E5")
+        )
+        assertEquals(192, badge.width)
+        assertEquals(192, badge.height)
     }
 
     private fun fakeWebRequest(url: String, isMainFrame: Boolean): WebResourceRequest {

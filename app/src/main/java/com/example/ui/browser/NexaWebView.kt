@@ -69,12 +69,10 @@ import com.example.data.db.ExtensionEntity
 import com.example.data.db.SitePermissionEntity
 import com.example.data.prefs.BrowserSettings
 import com.example.data.prefs.UserAgentPreset
-import com.example.data.prefs.WebThemeMode
 import com.example.ui.model.BrowserTab
 import com.example.ui.theme.resolveIsDarkTheme
 import com.example.ui.viewmodel.BrowserViewModel
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 private class NexaWebView(context: Context) : WebView(context) {
     var keepMediaPlayingInBackground: Boolean = true
@@ -93,121 +91,6 @@ private class NexaWebView(context: Context) : WebView(context) {
         } else {
             super.onWindowVisibilityChanged(visibility)
         }
-    }
-}
-
-internal class NexaPullToRefreshLayout(
-    context: Context,
-    private val canPull: () -> Boolean,
-    private val onPullFraction: (Float) -> Unit,
-    private val onRefreshTriggered: () -> Unit
-) : FrameLayout(context) {
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
-    private val density = context.resources.displayMetrics.density
-    private val triggerThresholdPx = 104f * density
-    private val maxPullPx = 148f * density
-
-    private var downX = 0f
-    private var downY = 0f
-    private var startedAtTop = false
-    private var isPulling = false
-    private var pullPx = 0f
-    private var lastScrollChangedAtMs = 0L
-
-    fun notifyWebScrollChanged() {
-        lastScrollChangedAtMs = SystemClock.uptimeMillis()
-        if (!canPull() && (isPulling || pullPx > 0f)) {
-            startedAtTop = false
-            resetPull()
-        }
-    }
-
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.pointerCount > 1) {
-            startedAtTop = false
-            resetPull()
-            return false
-        }
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downX = ev.x
-                downY = ev.y
-                isPulling = false
-                pullPx = 0f
-                val idleSinceScroll = (SystemClock.uptimeMillis() - lastScrollChangedAtMs) > 340L
-                startedAtTop = canPull() && idleSinceScroll
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (!startedAtTop) return false
-                if (!canPull()) {
-                    startedAtTop = false
-                    return false
-                }
-                val dy = ev.y - downY
-                val dx = abs(ev.x - downX)
-                if (dy < -touchSlop) {
-                    startedAtTop = false
-                    return false
-                }
-                if (dy > touchSlop * 2.8f && dy > dx * 2.0f) {
-                    isPulling = true
-                    return true
-                }
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                startedAtTop = false
-                if (!isPulling) return false
-            }
-        }
-        return false
-    }
-
-    override fun onTouchEvent(ev: MotionEvent): Boolean {
-        if (!isPulling) return super.onTouchEvent(ev)
-        if (ev.pointerCount > 1) {
-            startedAtTop = false
-            resetPull()
-            return true
-        }
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_MOVE -> {
-                if (!canPull()) {
-                    startedAtTop = false
-                    resetPull()
-                    return true
-                }
-                val dy = ev.y - downY
-                if (dy <= 0f) {
-                    pullPx = 0f
-                    onPullFraction(0f)
-                } else {
-                    pullPx = (dy * 0.40f).coerceIn(0f, maxPullPx)
-                    onPullFraction((pullPx / triggerThresholdPx).coerceIn(0f, 1.25f))
-                }
-                return true
-            }
-            MotionEvent.ACTION_UP -> {
-                val triggered = startedAtTop && pullPx >= triggerThresholdPx && canPull()
-                startedAtTop = false
-                resetPull()
-                if (triggered) {
-                    onRefreshTriggered()
-                }
-                return true
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                startedAtTop = false
-                resetPull()
-                return true
-            }
-        }
-        return super.onTouchEvent(ev)
-    }
-
-    private fun resetPull() {
-        isPulling = false
-        pullPx = 0f
-        onPullFraction(0f)
     }
 }
 
@@ -287,22 +170,7 @@ fun NexaWebViewContainer(
 ) {
     val localContext = LocalContext.current
     val activityContext = remember(localContext) { localContext.findActivity() ?: localContext }
-    var containerRef by remember { mutableStateOf<NexaPullToRefreshLayout?>(null) }
-    var pullFraction by remember(tab.id) { mutableFloatStateOf(0f) }
-    var isPullRefreshing by remember(tab.id) { mutableStateOf(false) }
-
-    LaunchedEffect(tab.isLoading) {
-        if (!tab.isLoading) {
-            isPullRefreshing = false
-        }
-    }
-
-    LaunchedEffect(isPullRefreshing) {
-        if (isPullRefreshing) {
-            kotlinx.coroutines.delay(10_000L)
-            isPullRefreshing = false
-        }
-    }
+    var containerRef by remember { mutableStateOf<FrameLayout?>(null) }
 
     val currentHost = remember(tab.url) {
         runCatching { Uri.parse(tab.url).host?.lowercase()?.removePrefix("www.") }.getOrNull().orEmpty()
@@ -313,11 +181,7 @@ fun NexaWebViewContainer(
     }
 
     val isAppDarkTheme = resolveIsDarkTheme(themeMode = settings.themeMode, isIncognito = tab.isPrivate)
-    val shouldDarkenWeb = when (settings.webThemeMode) {
-        WebThemeMode.MATCH_APP -> isAppDarkTheme
-        WebThemeMode.DARK -> true
-        WebThemeMode.LIGHT -> false
-    }
+    val prefersDarkWeb = isAppDarkTheme
 
     val effectiveJsEnabled = sitePerm?.javascript ?: settings.enableJavaScript
     val effectiveCookiesAllowed = sitePerm?.cookiesAllowed ?: true
@@ -336,7 +200,7 @@ fun NexaWebViewContainer(
     val httpsUpgradeHolder = remember(tab.id) { booleanArrayOf(settings.httpsUpgrade) }
     val askDownloadLocationHolder = remember(tab.id) { booleanArrayOf(settings.askDownloadLocation) }
     val doNotTrackHolder = remember(tab.id) { booleanArrayOf(settings.doNotTrack) }
-    val shouldDarkenWebHolder = remember(tab.id) { booleanArrayOf(shouldDarkenWeb) }
+    val prefersDarkWebHolder = remember(tab.id) { booleanArrayOf(prefersDarkWeb) }
     val jsEnabledHolder = remember(tab.id) { booleanArrayOf(effectiveJsEnabled) }
     val bgPlaybackHolder = remember(tab.id) { booleanArrayOf(settings.backgroundMediaPlayback) }
     val innerScrollBlockedHolder = remember(tab.id) { booleanArrayOf(false) }
@@ -350,7 +214,7 @@ fun NexaWebViewContainer(
     httpsUpgradeHolder[0] = settings.httpsUpgrade
     askDownloadLocationHolder[0] = settings.askDownloadLocation
     doNotTrackHolder[0] = settings.doNotTrack
-    shouldDarkenWebHolder[0] = shouldDarkenWeb
+    prefersDarkWebHolder[0] = prefersDarkWeb
     jsEnabledHolder[0] = effectiveJsEnabled
     bgPlaybackHolder[0] = settings.backgroundMediaPlayback
     isImeOpenHolder[0] = isImeOpen
@@ -403,7 +267,7 @@ fun NexaWebViewContainer(
         settings.customUserAgent,
         settings.pageTextZoom,
         settings.backgroundMediaPlayback,
-        shouldDarkenWeb,
+        prefersDarkWeb,
         tab.isPrivate
     ) {
         if (webView is NexaWebView) {
@@ -421,7 +285,8 @@ fun NexaWebViewContainer(
                 }, 260L)
             }
         }
-        webView.setBackgroundColor(if (shouldDarkenWeb) 0xFF0B0D18.toInt() else 0xFFF5F7FB.toInt())
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
+        webView.setBackgroundColor(if (isAppDarkTheme) 0xFF0F1117.toInt() else 0xFFFFFFFF.toInt())
         webView.settings.apply {
             javaScriptEnabled = effectiveJsEnabled
             domStorageEnabled = true
@@ -436,6 +301,10 @@ fun NexaWebViewContainer(
             mediaPlaybackRequiresUserGesture = !effectiveAutoplay
             allowFileAccess = true
             allowContentAccess = true
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = false
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             textZoom = settings.pageTextZoom
             javaScriptCanOpenWindowsAutomatically = !effectivePopupsBlocked
@@ -448,11 +317,10 @@ fun NexaWebViewContainer(
                 else -> WebSettings.getDefaultUserAgent(webView.context)
             }
         }
-        applyWebDarkening(webView.settings, shouldDarkenWeb)
+        applyWebDarkening(webView.settings, false)
         if (effectiveJsEnabled && !webView.url.isNullOrBlank()) {
-            val allowCssFallback = supportsWebDarkening().not()
             webView.evaluateJavascript(
-                NexaWebScripts.buildColorSchemeSyncJs(shouldDarkenWeb, allowCssFallback),
+                NexaWebScripts.buildColorSchemeSyncJs(isDark = prefersDarkWeb),
                 null
             )
             webView.evaluateJavascript(
@@ -470,14 +338,8 @@ fun NexaWebViewContainer(
 
     DisposableEffect(tab.id, webView) {
         webView.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
-            containerRef?.notifyWebScrollChanged()
-            viewModel.onScrollYChanged(tab.id, scrollY)
             val delta = scrollY - oldScrollY
-            if (delta > 18 && scrollY > 120) {
-                viewModel.onScrollDirectionChanged(true)
-            } else if (delta < -14 || scrollY < 40) {
-                viewModel.onScrollDirectionChanged(false)
-            }
+            viewModel.onWebScrollChanged(tab.id, scrollY, delta)
         }
 
         webView.setOnLongClickListener { v ->
@@ -586,9 +448,8 @@ fun NexaWebViewContainer(
                 innerScrollBlockedHolder[0] = false
                 viewModel.onWebPageStarted(tab.id, url)
                 if (jsEnabledHolder[0] && isHttpUrl(url)) {
-                    val allowCssFallback = supportsWebDarkening().not()
                     view.evaluateJavascript(
-                        NexaWebScripts.buildColorSchemeSyncJs(shouldDarkenWebHolder[0], allowCssFallback),
+                        NexaWebScripts.buildColorSchemeSyncJs(isDark = prefersDarkWebHolder[0]),
                         null
                     )
                     view.evaluateJavascript(
@@ -603,9 +464,8 @@ fun NexaWebViewContainer(
             override fun onPageCommitVisible(view: WebView, url: String) {
                 super.onPageCommitVisible(view, url)
                 if (jsEnabledHolder[0] && isHttpUrl(url)) {
-                    val allowCssFallback = supportsWebDarkening().not()
                     view.evaluateJavascript(
-                        NexaWebScripts.buildColorSchemeSyncJs(shouldDarkenWebHolder[0], allowCssFallback),
+                        NexaWebScripts.buildColorSchemeSyncJs(isDark = prefersDarkWebHolder[0]),
                         null
                     )
                     view.evaluateJavascript(NexaWebScripts.KEYBOARD_AND_SCROLL_HELPER_JS, null)
@@ -615,11 +475,9 @@ fun NexaWebViewContainer(
             override fun onPageFinished(view: WebView, url: String) {
                 CookieManager.getInstance().flush()
                 view.settings.cacheMode = WebSettings.LOAD_DEFAULT
-                isPullRefreshing = false
                 if (jsEnabledHolder[0] && isHttpUrl(url)) {
-                    val allowCssFallback = supportsWebDarkening().not()
                     view.evaluateJavascript(
-                        NexaWebScripts.buildColorSchemeSyncJs(shouldDarkenWebHolder[0], allowCssFallback),
+                        NexaWebScripts.buildColorSchemeSyncJs(isDark = prefersDarkWebHolder[0]),
                         null
                     )
                     view.evaluateJavascript(
@@ -634,14 +492,12 @@ fun NexaWebViewContainer(
             }
 
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
-                isPullRefreshing = false
                 viewModel.onSslError(error.url ?: view.url.orEmpty(), error, handler)
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) {
                     view.settings.cacheMode = WebSettings.LOAD_DEFAULT
-                    isPullRefreshing = false
                     viewModel.onWebPageError(tab.id, error.description?.toString().orEmpty())
                 }
             }
@@ -809,24 +665,9 @@ fun NexaWebViewContainer(
     Box(modifier = modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
-                NexaPullToRefreshLayout(
-                    context = ctx,
-                    canPull = {
-                        !isImeOpenHolder[0] &&
-                            !innerScrollBlockedHolder[0] &&
-                            webView.scrollY <= 0 &&
-                            !webView.canScrollVertically(-1) &&
-                            !tab.isHomePage &&
-                            !tab.isLoading
-                    },
-                    onPullFraction = { frac -> pullFraction = frac },
-                    onRefreshTriggered = {
-                        isPullRefreshing = true
-                        webView.settings.cacheMode = WebSettings.LOAD_NO_CACHE
-                        webView.reload()
-                    }
-                ).also { frame ->
+                FrameLayout(ctx).also { frame ->
                     containerRef = frame
+                    webView.overScrollMode = View.OVER_SCROLL_NEVER
                     (webView.parent as? ViewGroup)?.removeView(webView)
                     frame.addView(webView)
                 }
@@ -840,48 +681,6 @@ fun NexaWebViewContainer(
             },
             modifier = Modifier.fillMaxSize()
         )
-
-        val showIndicator = pullFraction > 0.08f || isPullRefreshing
-        AnimatedVisibility(
-            visible = showIndicator,
-            enter = fadeIn() + scaleIn(initialScale = 0.75f),
-            exit = fadeOut() + scaleOut(targetScale = 0.75f),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset {
-                    val offsetPx = if (isPullRefreshing) 44 else (pullFraction.coerceIn(0f, 1.25f) * 86f).roundToInt()
-                    IntOffset(0, offsetPx)
-                }
-                .padding(top = 6.dp)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 6.dp,
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .size(40.dp)
-                    .testTag("webview_pull_refresh_indicator")
-            ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    if (isPullRefreshing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.6.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else {
-                        CircularProgressIndicator(
-                            progress = { pullFraction.coerceIn(0f, 1f) },
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.6.dp,
-                            color = if (pullFraction >= 1f) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

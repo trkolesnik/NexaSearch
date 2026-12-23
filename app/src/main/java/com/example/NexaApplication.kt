@@ -11,6 +11,7 @@ import com.example.data.prefs.SettingsManager
 import com.example.manager.AdBlockManager
 import com.example.manager.DownloadManagerHelper
 import com.example.manager.ExtensionManager
+import com.example.manager.GoogleAuthManager
 import com.example.manager.PasswordCryptoHelper
 import com.example.manager.PasswordManager
 import com.example.manager.PrivacyManager
@@ -47,6 +48,8 @@ class NexaApplication : Application() {
         private set
     lateinit var vpnManager: NexaVpnManager
         private set
+    lateinit var googleAuthManager: GoogleAuthManager
+        private set
 
     override fun onCreate() {
         runCatching { WebView.enableSlowWholeDocumentDraw() }
@@ -62,6 +65,7 @@ class NexaApplication : Application() {
         passwordManager = PasswordManager(database.credentialDao(), passwordCryptoHelper)
         extensionManager = ExtensionManager(this, database.extensionDao())
         vpnManager = NexaVpnManager(this, passwordCryptoHelper)
+        googleAuthManager = GoogleAuthManager(this, passwordCryptoHelper)
 
         createNotificationChannels()
         seedInitialQuickLinksIfNeeded()

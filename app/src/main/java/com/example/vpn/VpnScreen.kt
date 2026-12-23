@@ -99,6 +99,10 @@ fun VpnScreen(
         state.servers.firstOrNull { it.id == state.activeServerId } ?: state.servers.firstOrNull()
     }
 
+    LaunchedEffect(Unit) {
+        onRefreshIp()
+    }
+
     LaunchedEffect(state.status, state.connectedSinceMs) {
         if (state.status == VpnStatus.CONNECTED && state.connectedSinceMs > 0L) {
             while (true) {
@@ -131,7 +135,7 @@ fun VpnScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("AmneziaWG VPN") },
+                title = { Text("Nexa VPN") },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("vpn_back_button")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
@@ -212,14 +216,18 @@ fun VpnScreen(
                         if (activeServer != null) {
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "${activeServer.flagEmoji} ${activeServer.countryRu} · ${activeServer.serverCode}",
+                                text = if (activeServer.isBuiltIn) {
+                                    "${activeServer.flagEmoji} ${activeServer.countryRu}"
+                                } else {
+                                    "${activeServer.flagEmoji} ${activeServer.serverCode}"
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "${activeServer.endpoint} · ${activeServer.obfuscationSummary}",
+                                text = activeServer.obfuscationSummary,
                                 style = MaterialTheme.typography.labelSmall,
-                                fontFamily = JetBrainsMono,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -258,7 +266,7 @@ fun VpnScreen(
                                 text = when (state.status) {
                                     VpnStatus.CONNECTED -> "Отключить VPN"
                                     VpnStatus.CONNECTING -> "Отмена…"
-                                    else -> "Подключить AmneziaWG"
+                                    else -> "Подключить VPN"
                                 },
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -289,8 +297,11 @@ fun VpnScreen(
                         Spacer(Modifier.height(10.dp))
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-                            modifier = Modifier.fillMaxWidth()
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(enabled = !state.isCheckingIp) { onRefreshIp() }
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -305,7 +316,11 @@ fun VpnScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = state.externalIp ?: "Внешний IP не проверен",
+                                        text = when {
+                                            state.isCheckingIp -> "Проверяем внешний IP…"
+                                            !state.externalIp.isNullOrBlank() -> state.externalIp
+                                            else -> "Нажмите для проверки IP"
+                                        },
                                         style = MaterialTheme.typography.labelLarge,
                                         fontFamily = JetBrainsMono
                                     )
@@ -382,7 +397,7 @@ fun VpnScreen(
 
             item {
                 Text(
-                    text = "Серверы AmneziaWG (${state.servers.size})",
+                    text = "Серверы (${state.servers.size})",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -390,10 +405,11 @@ fun VpnScreen(
 
             items(state.servers, key = { it.id }) { server ->
                 val isSelected = server.id == state.activeServerId
+                val cardBg = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+                val cardFg = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                    else MaterialTheme.colorScheme.surface,
+                    color = cardBg,
                     tonalElevation = if (isSelected) 4.dp else 1.dp,
                     border = if (isSelected) BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary)
                     else BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
@@ -418,28 +434,30 @@ fun VpnScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = server.countryRu,
+                                    text = if (server.isBuiltIn) server.countryRu else server.serverCode,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
+                                    color = cardFg,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant
-                                ) {
-                                    Text(
-                                        text = server.serverCode,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = JetBrainsMono,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                    )
+                                if (!server.isBuiltIn) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Text(
+                                            text = "Импорт",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
                             }
                             Text(
-                                text = "${server.endpoint} · ${server.obfuscationSummary}",
+                                text = server.obfuscationSummary,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isSelected) cardFg.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -495,7 +513,7 @@ fun VpnScreen(
         var rawText by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showPasteDialog = false },
-            title = { Text("Импорт AmneziaWG / WireGuard") },
+            title = { Text("Добавить конфигурацию VPN") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(

@@ -51,7 +51,7 @@ data class ParsedAwgConfig(
 object AwgConfigParser {
     private val serverCommentRegex = Regex("^#\\s*Server:\\s*(.+)$", RegexOption.IGNORE_CASE)
 
-    fun parseAndValidate(rawText: String, fallbackName: String = "Custom-AWG"): Result<ParsedAwgConfig> {
+    fun parseAndValidate(rawText: String, fallbackName: String = "Мой сервер"): Result<ParsedAwgConfig> {
         val cleanedLines = rawText
             .replace("\r\n", "\n")
             .replace('\r', '\n')
@@ -130,36 +130,32 @@ object AwgConfigParser {
             return Result.failure(IllegalArgumentException("Конфигурация должна содержать секции [Interface] и [Peer]"))
         }
         if (privateKey.isNullOrBlank()) {
-            return Result.failure(IllegalArgumentException("В [Interface] отсутствует PrivateKey"))
+            return Result.failure(IllegalArgumentException("В конфигурации отсутствует приватный ключ"))
         }
         if (addresses.isEmpty()) {
-            return Result.failure(IllegalArgumentException("В [Interface] отсутствует Address"))
+            return Result.failure(IllegalArgumentException("В конфигурации отсутствует адрес туннеля"))
         }
         if (publicKey.isNullOrBlank()) {
-            return Result.failure(IllegalArgumentException("В [Peer] отсутствует PublicKey"))
+            return Result.failure(IllegalArgumentException("В конфигурации отсутствует публичный ключ"))
         }
         if (endpoint.isNullOrBlank()) {
-            return Result.failure(IllegalArgumentException("В [Peer] отсутствует Endpoint"))
+            return Result.failure(IllegalArgumentException("В конфигурации не указан адрес сервера"))
         }
         if (allowedIps.isNullOrBlank()) {
-            return Result.failure(IllegalArgumentException("В [Peer] отсутствует AllowedIPs"))
+            return Result.failure(IllegalArgumentException("В конфигурации не указаны разрешённые сети"))
         }
 
         val (host, port) = parseEndpoint(endpoint)
-            ?: return Result.failure(IllegalArgumentException("Неверный формат Endpoint: $endpoint"))
+            ?: return Result.failure(IllegalArgumentException("Неверный формат адреса сервера в файле"))
 
         val isAwg = jc != null || hasI1 || hasS || hasH
-        val obfSummary = buildString {
-            append(if (isAwg) "AmneziaWG" else "WireGuard")
-            if (jc != null) append(" Jc=$jc")
-            if (hasI1) append(" · CPS I1")
-        }
+        val obfSummary = if (isAwg) "Усиленная маскировка трафика" else "Защищённый туннель"
 
         val normalized = cleanedLines.filter { it.isNotEmpty() }.joinToString("\n")
         return Result.success(
             ParsedAwgConfig(
                 normalizedText = normalized,
-                serverCode = serverCode ?: fallbackName.ifBlank { host },
+                serverCode = serverCode ?: fallbackName.ifBlank { "Мой сервер" },
                 endpointHost = host,
                 endpointPort = port,
                 dnsServers = dns,

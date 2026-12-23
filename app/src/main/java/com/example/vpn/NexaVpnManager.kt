@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.amnezia.awg.backend.GoBackend
@@ -38,8 +39,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.system.measureTimeMillis
 
 /**
- * Manages OS-level AmneziaWG VPN tunnels via org.amnezia.awg.backend.GoBackend,
- * bundling the 9 user-supplied Portal servers from assets/vpn/ and encrypting custom
+ * Manages OS-level VPN tunnels via org.amnezia.awg.backend.GoBackend,
+ * using bundled server profiles from assets/vpn/ and encrypting custom
  * user-imported .conf profiles at rest with PasswordCryptoHelper.
  */
 class NexaVpnManager(
@@ -60,6 +61,7 @@ class NexaVpnManager(
     @Volatile
     private var backendInstance: GoBackend? = null
     private var statsJob: Job? = null
+    private var ipCheckJob: Job? = null
     private var lastConfigTextCache: String? = null
 
     private val customConfigsMap = mutableMapOf<String, String>()
@@ -156,7 +158,7 @@ class NexaVpnManager(
                     val rawConf = cryptoHelper.decrypt(encConf) ?: continue
                     val parsed = AwgConfigParser.parseAndValidate(
                         rawConf,
-                        obj.optString("code", "Custom-AWG")
+                        obj.optString("code", "Мой сервер")
                     ).getOrNull() ?: continue
                     customConfigsMap[id] = parsed.normalizedText
                     add(
@@ -293,18 +295,25 @@ class NexaVpnManager(
                     errorMessage = null
                 )
                 startStatsPolling()
-                delay(650L)
+                val prevIp = _state.value.externalIp
+                delay(900L)
                 refreshExternalIpInternal()
+                if (_state.value.status == VpnStatus.CONNECTED &&
+                    (_state.value.externalIp == null || _state.value.externalIp == prevIp)
+                ) {
+                    delay(1800L)
+                    refreshExternalIpInternal()
+                }
             } else {
                 _state.value = _state.value.copy(
                     status = VpnStatus.ERROR,
-                    errorMessage = "Туннель AmneziaWG не перешёл в активное состояние"
+                    errorMessage = "VPN-туннель не перешёл в активное состояние"
                 )
             }
         } catch (t: Throwable) {
             _state.value = _state.value.copy(
                 status = VpnStatus.ERROR,
-                errorMessage = t.message?.take(140) ?: "Не удалось запустить AmneziaWG"
+                errorMessage = t.message?.take(140) ?: "Не удалось запустить VPN"
             )
         }
     }
@@ -327,8 +336,15 @@ class NexaVpnManager(
                 connectedSinceMs = 0L,
                 errorMessage = null
             )
-            delay(350L)
+            val prevIp = _state.value.externalIp
+            delay(650L)
             refreshExternalIpInternal()
+            if (_state.value.status == VpnStatus.DISCONNECTED &&
+                (_state.value.externalIp == null || _state.value.externalIp == prevIp)
+            ) {
+                delay(1500L)
+                refreshExternalIpInternal()
+            }
         }
     }
 
@@ -350,7 +366,8 @@ class NexaVpnManager(
     }
 
     fun refreshExternalIp() {
-        scope.launch {
+        ipCheckJob?.cancel()
+        ipCheckJob = scope.launch {
             refreshExternalIpInternal()
         }
     }
@@ -360,12 +377,21 @@ class NexaVpnManager(
         var foundIp: String? = null
         var foundCountry: String? = null
 
+        // Drop pooled sockets from previous network/tunnel interface so the real active route is probed
+        runCatching { httpClient.connectionPool.evictAll() }
+
+        fun buildFreshGet(url: String): Request = Request.Builder()
+            .url(url)
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("Cache-Control", "no-cache")
+            .header("Connection", "close")
+            .build()
+
+        // Provider 1: ipwho.is
         runCatching {
-            val req = Request.Builder().url("https://ipwho.is/").build()
-            httpClient.newCall(req).execute().use { resp ->
+            httpClient.newCall(buildFreshGet("https://ipwho.is/")).execute().use { resp ->
                 if (resp.isSuccessful) {
-                    val body = resp.body?.string().orEmpty()
-                    val json = JSONObject(body)
+                    val json = JSONObject(resp.body?.string().orEmpty())
                     if (json.optBoolean("success", false)) {
                         foundIp = json.optString("ip").takeIf { it.isNotBlank() }
                         val c = json.optString("country").takeIf { it.isNotBlank() }
@@ -376,10 +402,25 @@ class NexaVpnManager(
             }
         }
 
+        // Provider 2: ipapi.co
         if (foundIp == null) {
             runCatching {
-                val req = Request.Builder().url("https://api.ipify.org?format=json").build()
-                httpClient.newCall(req).execute().use { resp ->
+                httpClient.newCall(buildFreshGet("https://ipapi.co/json/")).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val json = JSONObject(resp.body?.string().orEmpty())
+                        foundIp = json.optString("ip").takeIf { it.isNotBlank() }
+                        val c = json.optString("country_name").takeIf { it.isNotBlank() }
+                        val city = json.optString("city").takeIf { it.isNotBlank() }
+                        foundCountry = listOfNotNull(city, c).joinToString(", ").takeIf { it.isNotBlank() }
+                    }
+                }
+            }
+        }
+
+        // Provider 3: api.ipify.org
+        if (foundIp == null) {
+            runCatching {
+                httpClient.newCall(buildFreshGet("https://api.ipify.org?format=json")).execute().use { resp ->
                     if (resp.isSuccessful) {
                         val json = JSONObject(resp.body?.string().orEmpty())
                         foundIp = json.optString("ip").takeIf { it.isNotBlank() }
@@ -388,9 +429,20 @@ class NexaVpnManager(
             }
         }
 
+        // Provider 4: AWS checkip
+        if (foundIp == null) {
+            runCatching {
+                httpClient.newCall(buildFreshGet("https://checkip.amazonaws.com/")).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        foundIp = resp.body?.string()?.trim()?.takeIf { it.isNotBlank() && it.length <= 45 }
+                    }
+                }
+            }
+        }
+
         _state.value = _state.value.copy(
             externalIp = foundIp,
-            externalCountry = foundCountry,
+            externalCountry = foundCountry ?: if (foundIp == null) "Нет ответа от сервиса проверки IP" else null,
             isCheckingIp = false
         )
     }
@@ -470,16 +522,16 @@ class NexaVpnManager(
         }.getOrNull()
     }
 
-    fun importConfig(rawText: String, displayNameHint: String = "Custom-AWG"): Result<VpnServerProfile> {
+    fun importConfig(rawText: String, displayNameHint: String = "Мой сервер"): Result<VpnServerProfile> {
         val parsed = AwgConfigParser.parseAndValidate(rawText, displayNameHint)
             .getOrElse { return Result.failure(it) }
 
-        // Validate natively through AmneziaWG Config.parse when possible
+        // Validate natively through Config.parse when available
         runCatching {
             Config.parse(BufferedReader(StringReader(parsed.normalizedText)))
         }.onFailure { err ->
             if (err !is UnsatisfiedLinkError) {
-                return Result.failure(IllegalArgumentException(err.message ?: "Ошибка формата AmneziaWG"))
+                return Result.failure(IllegalArgumentException(err.message ?: "Неверный формат конфигурации VPN"))
             }
         }
 
@@ -540,7 +592,7 @@ class NexaVpnManager(
         private const val KEY_ACTIVE_SERVER_ID = "active_server_id"
         private const val KEY_AUTO_RECONNECT = "auto_reconnect"
         private const val KEY_CUSTOM_SERVERS_JSON = "custom_servers_json"
-        private const val TUNNEL_NAME = "nexasearch_awg"
+        private const val TUNNEL_NAME = "nexasearch_vpn"
 
         private val BUILT_IN_SERVERS = listOf(
             BuiltInMeta("nl_free_245", "PORTAL-NL_245_cb492a71.conf", "NL-FREE#245", "Нидерланды", "🇳🇱"),

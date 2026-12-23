@@ -5,19 +5,24 @@ import org.json.JSONObject
 object NexaWebScripts {
 
     /**
-     * Synchronizes CSS color-scheme preference with Android system/app theme so sites
-     * honoring prefers-color-scheme or color-scheme switch smoothly, applies branded violet focus rings,
-     * darkens bright CAPTCHA widgets in dark mode, and selectively darkens stubborn white pages
-     * (like Google Search) without double-inverting natively dark pages (like iCloud).
+     * Synchronizes standard CSS color-scheme preference (Light / Dark / System) without
+     * forcing CSS inversion or altering website design/focus rings.
      */
-    fun buildColorSchemeSyncJs(isDark: Boolean, allowCssFallback: Boolean = false): String {
-        val scheme = if (isDark) "dark" else "light"
+    fun buildColorSchemeSyncJs(
+        isDark: Boolean
+    ): String {
         return """
             (function() {
                 try {
                     window.__nexaDesiredDark = $isDark;
-                    window.__nexaAllowFallback = $allowCssFallback;
-
+                    var oldUxStyle = document.getElementById('__nexa_dark_ux_css');
+                    if (oldUxStyle) oldUxStyle.remove();
+                    var oldFallback = document.getElementById('__nexa_fallback_dark_css');
+                    if (oldFallback) oldFallback.remove();
+                    if (document.documentElement) {
+                        document.documentElement.style.colorScheme = '';
+                        document.documentElement.removeAttribute('data-nexa-theme');
+                    }
                     if (!window.__nexaMatchMediaHooked && typeof window.matchMedia === 'function') {
                         window.__nexaMatchMediaHooked = true;
                         var origMatchMedia = window.matchMedia.bind(window);
@@ -49,122 +54,6 @@ object NexaWebScripts {
                             }
                             return mql;
                         };
-                    }
-
-                    function parseLuminance(bgStr) {
-                        if (!bgStr || bgStr === 'transparent' || bgStr === 'rgba(0, 0, 0, 0)') return null;
-                        var m = bgStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/i);
-                        if (!m) return null;
-                        var a = m[4] !== undefined ? parseFloat(m[4]) : 1.0;
-                        if (a < 0.15) return null;
-                        var r = parseInt(m[1], 10) / 255;
-                        var g = parseInt(m[2], 10) / 255;
-                        var b = parseInt(m[3], 10) / 255;
-                        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-                    }
-
-                    function detectLightComputedBg() {
-                        if (!document.body) return false;
-                        var candidates = [
-                            document.body,
-                            document.documentElement,
-                            document.querySelector('#main'),
-                            document.querySelector('#cnt'),
-                            document.querySelector('main'),
-                            document.querySelector('#app'),
-                            document.querySelector('#root'),
-                            document.querySelector('body > div')
-                        ];
-                        for (var i = 0; i < candidates.length; i++) {
-                            var el = candidates[i];
-                            if (!el) continue;
-                            var lum = parseLuminance(window.getComputedStyle(el).backgroundColor || '');
-                            if (lum !== null) {
-                                if (lum <= 0.42) return false;
-                                if (lum > 0.72) return true;
-                            }
-                        }
-                        return true;
-                    }
-
-                    window.__nexaApplyThemeSync = function() {
-                        try {
-                            var wantDark = !!window.__nexaDesiredDark;
-                            var targetScheme = wantDark ? 'dark' : 'light';
-                            if (document.documentElement) {
-                                document.documentElement.style.colorScheme = targetScheme;
-                                document.documentElement.setAttribute('data-nexa-theme', targetScheme);
-                            }
-                            var metas = document.querySelectorAll('meta[name="color-scheme"]');
-                            if (metas.length === 0 && document.head) {
-                                var meta = document.createElement('meta');
-                                meta.setAttribute('name', 'color-scheme');
-                                meta.setAttribute('content', targetScheme);
-                                document.head.appendChild(meta);
-                            } else {
-                                for (var i = 0; i < metas.length; i++) {
-                                    if (metas[i].getAttribute('content') !== targetScheme) {
-                                        metas[i].setAttribute('content', targetScheme);
-                                    }
-                                }
-                            }
-
-                            var oldUxStyle = document.getElementById('__nexa_dark_ux_css');
-                            if (wantDark) {
-                                if (!oldUxStyle && document.head) {
-                                    var ux = document.createElement('style');
-                                    ux.id = '__nexa_dark_ux_css';
-                                    ux.textContent = [
-                                        'input:focus, textarea:focus, select:focus, [contenteditable="true"]:focus { outline: 2px solid #8B5CF6 !important; outline-offset: 1px !important; box-shadow: 0 0 0 3px rgba(139,92,246,0.28) !important; }',
-                                        'input, textarea, [contenteditable="true"] { caret-color: #A78BFA !important; }',
-                                        'img[src*="captcha" i], img[alt*="captcha" i], img[id*="captcha" i], img[class*="captcha" i], .captcha img, canvas[id*="captcha" i], canvas[class*="captcha" i] { filter: invert(0.90) hue-rotate(180deg) contrast(1.12) !important; border-radius: 8px !important; }'
-                                    ].join(' ');
-                                    document.head.appendChild(ux);
-                                }
-                            } else if (oldUxStyle) {
-                                oldUxStyle.remove();
-                            }
-
-                            var isLightComputedBg = wantDark ? detectLightComputedBg() : false;
-                            var oldFallback = document.getElementById('__nexa_fallback_dark_css');
-                            if (wantDark && (window.__nexaAllowFallback || isLightComputedBg)) {
-                                if (!oldFallback && document.head) {
-                                    var s = document.createElement('style');
-                                    s.id = '__nexa_fallback_dark_css';
-                                    s.textContent = 'html{filter:invert(0.91) hue-rotate(180deg);background:#0d1018 !important;} img,video,picture,canvas,svg,iframe{filter:invert(1) hue-rotate(180deg) !important;} picture img,svg svg,video img{filter:none !important;}';
-                                    document.head.appendChild(s);
-                                }
-                            } else if (oldFallback) {
-                                oldFallback.remove();
-                            }
-                        } catch (innerErr) {}
-                    };
-
-                    window.__nexaApplyThemeSync();
-                    setTimeout(window.__nexaApplyThemeSync, 280);
-                    setTimeout(window.__nexaApplyThemeSync, 950);
-
-                    if (!window.__nexaThemeObsHooked && document.documentElement) {
-                        window.__nexaThemeObsHooked = true;
-                        var themeTimer = null;
-                        var themeObs = new MutationObserver(function() {
-                            if (themeTimer) clearTimeout(themeTimer);
-                            themeTimer = setTimeout(function() {
-                                if (window.__nexaApplyThemeSync) window.__nexaApplyThemeSync();
-                            }, 220);
-                        });
-                        themeObs.observe(document.documentElement, {
-                            childList: true,
-                            subtree: false,
-                            attributes: true,
-                            attributeFilter: ['style', 'class']
-                        });
-                        if (document.body) {
-                            themeObs.observe(document.body, {
-                                attributes: true,
-                                attributeFilter: ['style', 'class', 'bgcolor']
-                            });
-                        }
                     }
                 } catch (e) {}
             })();
@@ -462,6 +351,14 @@ object NexaWebScripts {
      */
     val KEYBOARD_AND_SCROLL_HELPER_JS: String = """
         (function() {
+            try {
+                if (document.documentElement && !document.getElementById('__nexa_no_overscroll_refresh')) {
+                    var ns = document.createElement('style');
+                    ns.id = '__nexa_no_overscroll_refresh';
+                    ns.textContent = 'html, body { overscroll-behavior-y: none !important; }';
+                    (document.head || document.documentElement).appendChild(ns);
+                }
+            } catch (osErr) {}
             function isEditableElement(el) {
                 if (!el) return false;
                 var tag = (el.tagName || '').toUpperCase();
@@ -640,6 +537,26 @@ object NexaWebScripts {
                 return (sel || '').trim().substring(0, 4000);
             } catch (e) {
                 return '';
+            }
+        })();
+    """.trimIndent()
+
+    val EXTRACT_WEBAPP_META_JS: String = """
+        (function() {
+            try {
+                var manifestLink = document.querySelector('link[rel="manifest"]');
+                var appTitleMeta = document.querySelector('meta[name="apple-mobile-web-app-title"], meta[name="application-name"], meta[property="og:site_name"]');
+                var themeMeta = document.querySelector('meta[name="theme-color"]');
+                var iconLink = document.querySelector('link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"], link[rel="icon"][sizes*="192"], link[rel="icon"][sizes*="180"], link[rel="icon"], link[rel="shortcut icon"]');
+                return JSON.stringify({
+                    title: (document.title || '').trim(),
+                    siteName: appTitleMeta ? (appTitleMeta.content || '').trim() : '',
+                    manifestUrl: manifestLink ? (manifestLink.href || '').trim() : '',
+                    iconUrl: iconLink ? (iconLink.href || '').trim() : '',
+                    themeColor: themeMeta ? (themeMeta.content || '').trim() : ''
+                });
+            } catch (e) {
+                return '{}';
             }
         })();
     """.trimIndent()

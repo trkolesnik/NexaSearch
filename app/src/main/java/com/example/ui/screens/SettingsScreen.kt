@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,20 +30,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -61,6 +65,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,14 +87,21 @@ import com.example.data.prefs.SearchEngine
 import com.example.data.prefs.UiScalePreset
 import com.example.data.prefs.UserAgentPreset
 import com.example.data.prefs.WallpaperPreset
-import com.example.data.prefs.WebThemeMode
 import com.example.manager.TranslationLanguage
 import com.example.ui.components.LanguagePickerDialog
 import com.example.ui.components.NexaLogoMark
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.NexaDangerRed
+import com.example.ui.theme.NexaSecureGreen
 import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.BrowserViewModel
+
+private tailrec fun Context.findSettingsActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext?.findSettingsActivity()
+    else -> null
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -106,11 +118,13 @@ fun SettingsScreen(
     onOpenVpn: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val activity = remember(context) { context.findSettingsActivity() }
     val adBlockStats by viewModel.adBlockStats.collectAsStateWithLifecycle()
     val blockedRequestsLog by viewModel.blockedRequestsLog.collectAsStateWithLifecycle()
     val savedCredentials by viewModel.savedCredentials.collectAsStateWithLifecycle()
     val extensions by viewModel.extensions.collectAsStateWithLifecycle()
     val vpnState by viewModel.vpnState.collectAsStateWithLifecycle()
+    val googleAuthState by viewModel.googleAuthState.collectAsStateWithLifecycle()
 
     var showClearDataDialog by remember { mutableStateOf(false) }
     var showCustomSearchDialog by remember { mutableStateOf(false) }
@@ -153,90 +167,11 @@ fun SettingsScreen(
                 .padding(padding)
                 .navigationBarsPadding()
         ) {
-            // 1. Внешний вид
+            // 1. Общие
             item {
-                SettingsSectionCard(title = "Внешний вид", icon = Icons.Default.Palette) {
-                    Text("Тема оформления", style = MaterialTheme.typography.labelMedium)
+                SettingsSectionCard(title = "Общие", icon = Icons.Default.Tune) {
+                    Text("Поисковая система", style = MaterialTheme.typography.labelMedium)
                     Spacer(Modifier.height(6.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ThemeMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = settings.themeMode == mode,
-                                onClick = { viewModel.setThemeMode(mode) },
-                                label = { Text(mode.labelRu) }
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                    Text("Акцентный цвет", style = MaterialTheme.typography.labelMedium)
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        AccentPreset.entries.forEach { preset ->
-                            val selected = settings.accentPreset == preset && !settings.dynamicColor
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(preset.primaryLight)
-                                    .border(
-                                        width = if (selected) 3.dp else 0.dp,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        shape = CircleShape
-                                    )
-                                    .clickable {
-                                        viewModel.setDynamicColor(false)
-                                        viewModel.setAccentPreset(preset)
-                                    }
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-                    SettingsSwitch("Material You (цвета системы)", settings.dynamicColor) {
-                        viewModel.setDynamicColor(it)
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-                    Text("Размер интерфейса", style = MaterialTheme.typography.labelMedium)
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        UiScalePreset.entries.forEach { preset ->
-                            FilterChip(
-                                selected = settings.uiScalePreset == preset,
-                                onClick = { viewModel.setUiScalePreset(preset) },
-                                label = { Text(preset.labelRu) }
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-                    Text("Фон стартовой страницы", style = MaterialTheme.typography.labelMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        WallpaperPreset.entries.filter { it != WallpaperPreset.CUSTOM }.forEach { wp ->
-                            FilterChip(
-                                selected = settings.wallpaperPreset == wp,
-                                onClick = { viewModel.setWallpaperPreset(wp) },
-                                label = { Text(wp.labelRu) }
-                            )
-                        }
-                    }
-
-                    SettingsSwitch("Скрывать нижнюю панель при прокрутке", settings.hideBottomBarOnScroll) {
-                        viewModel.setHideBottomBarOnScroll(it)
-                    }
-                    SettingsSwitch("Восстанавливать вкладки при запуске", settings.restoreTabsOnLaunch) {
-                        viewModel.setRestoreTabsOnLaunch(it)
-                    }
-                    SettingsSwitch("Превью страниц во вкладках", settings.showTabGridPreviews) {
-                        viewModel.setShowTabGridPreviews(it)
-                    }
-                }
-            }
-
-            // 2. Поиск
-            item {
-                SettingsSectionCard(title = "Поиск", icon = Icons.Default.Search) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SearchEngine.entries.forEach { engine ->
                             val label = if (engine == SearchEngine.CUSTOM && settings.customSearchName.isNotBlank()) {
@@ -257,205 +192,19 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
                     SettingsSwitch("Поисковые подсказки при вводе", settings.enableSearchSuggestions) {
                         viewModel.setSearchSuggestions(it)
                     }
-                }
-            }
-
-            // 3. Пароли, защита и данные
-            item {
-                val adBlockExceptions = remember(sitePermissions) {
-                    sitePermissions.filter { it.adBlockDisabled }
-                }
-                SettingsSectionCard(title = "Защита, пароли и данные", icon = Icons.Default.Shield) {
-                    SettingsSwitch("Блокировка рекламы", settings.adBlockEnabled) {
-                        viewModel.setAdBlockEnabled(it)
-                    }
-                    SettingsSwitch("Защита от трекеров", settings.trackerProtectionEnabled) {
-                        viewModel.setTrackerProtectionEnabled(it)
-                    }
-                    SettingsSwitch("Предупреждать об опасных сайтах", settings.phishingProtection) {
-                        viewModel.setPhishingProtection(it)
-                    }
-                    SettingsSwitch("Всегда открывать сайты по HTTPS", settings.httpsUpgrade) {
-                        viewModel.setHttpsUpgrade(it)
-                    }
-                    SettingsSwitch("Сохранять историю посещений", settings.saveHistory) {
-                        viewModel.setSaveHistory(it)
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        OutlinedButton(
-                            onClick = { viewModel.updateAdBlockFilters() },
-                            enabled = !adBlockStats.isUpdating,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            if (adBlockStats.isUpdating) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
-                            Spacer(Modifier.width(6.dp))
-                            Text("Обновить фильтры", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        OutlinedButton(
-                            onClick = { showAddExceptionDialog = true },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Исключение", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Правил фильтров: ${adBlockStats.totalRuleCount} · Заблокировано в сессии: ${adBlockStats.sessionBlockedCount}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedButton(
-                        onClick = { showAdBlockLogDialog = true },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_adblock_log_btn")
-                    ) {
-                        Icon(Icons.Default.Policy, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Журнал блокировок (${blockedRequestsLog.size})")
-                    }
-
-                    if (adBlockExceptions.isNotEmpty()) {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                        Text("Сайты с отключённой блокировкой", style = MaterialTheme.typography.labelMedium)
-                        adBlockExceptions.forEach { sp ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 2.dp)
-                            ) {
-                                Text(sp.host, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                IconButton(onClick = { viewModel.toggleSiteAdBlockException(sp.host) }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Включить защиту обратно")
-                                }
-                            }
-                        }
-                    }
-
-                    if (sitePermissions.isNotEmpty()) {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                        Text("Сайты с индивидуальными правами", style = MaterialTheme.typography.labelMedium)
-                        sitePermissions.forEach { sp ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 2.dp)
-                            ) {
-                                Text(sp.host, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                IconButton(onClick = { viewModel.deleteSitePermission(sp.host) }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Сбросить")
-                                }
-                            }
-                        }
+                    SettingsSwitch("Восстанавливать вкладки при запуске", settings.restoreTabsOnLaunch) {
+                        viewModel.setRestoreTabsOnLaunch(it)
                     }
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                    Text("Пароли и автозаполнение", style = MaterialTheme.typography.labelMedium)
-                    SettingsSwitch("Предлагать сохранение паролей", settings.passwordSavingEnabled) {
-                        viewModel.setPasswordSavingEnabled(it)
-                    }
-                    SettingsSwitch("Автозаполнение сохранённых паролей", settings.passwordAutofillEnabled) {
-                        viewModel.setPasswordAutofillEnabled(it)
-                    }
-                    OutlinedButton(
-                        onClick = onOpenPasswords,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_open_passwords_btn")
-                    ) {
-                        Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Управление паролями (${savedCredentials.size})")
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedButton(
-                        onClick = onOpenVpn,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_open_vpn_btn")
-                    ) {
-                        Icon(Icons.Default.VpnLock, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("AmneziaWG VPN (${vpnState.status.labelRu})")
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-                    Button(
-                        onClick = { showClearDataDialog = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Очистить историю, кэш и cookie")
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = onOpenHistory, modifier = Modifier.weight(1f)) {
-                            Text("История")
-                        }
-                        OutlinedButton(onClick = onOpenBookmarks, modifier = Modifier.weight(1f)) {
-                            Text("Закладки")
-                        }
-                    }
-                }
-            }
-
-            // 4. Загрузки
-            item {
-                SettingsSectionCard(title = "Загрузки", icon = Icons.Default.Download) {
-                    SettingsSwitch("Спрашивать папку перед скачиванием", settings.askDownloadLocation) {
-                        viewModel.setAskDownloadLocation(it)
-                    }
-                    SettingsSwitch("Сразу открывать скачанные файлы", settings.autoOpenDownloads) {
-                        viewModel.setAutoOpenDownloads(it)
-                    }
-                    SettingsSwitch("Уведомления о загрузках", settings.downloadNotifications) {
-                        viewModel.setDownloadNotifications(it)
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        OutlinedButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.weight(1f)) {
-                            Text("Папка сохранения", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        OutlinedButton(onClick = onOpenDownloads, modifier = Modifier.weight(1f)) {
-                            Text("Открыть загрузки", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-
-            // 5. Сайты и расширения
-            item {
-                SettingsSectionCard(title = "Сайты и расширения", icon = Icons.Default.Language) {
+                    Text("Страницы и мультимедиа", style = MaterialTheme.typography.labelMedium)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "Размер текста на сайтах",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f)
                         )
                         Text(
@@ -471,21 +220,6 @@ fun SettingsScreen(
                         steps = 11,
                         modifier = Modifier.fillMaxWidth()
                     )
-
-                    Text("Тема сайтов", style = MaterialTheme.typography.labelMedium)
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        WebThemeMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = settings.webThemeMode == mode,
-                                onClick = { viewModel.setWebThemeMode(mode) },
-                                label = { Text(mode.labelRu) },
-                                modifier = Modifier.testTag("web_theme_chip_${mode.id}")
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(6.dp))
                     SettingsSwitch(
                         label = "Версия для ПК по умолчанию",
                         checked = settings.userAgentPreset == UserAgentPreset.DESKTOP
@@ -535,23 +269,417 @@ fun SettingsScreen(
                         viewModel.setAllowExternalIntents(it)
                     }
 
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = onOpenExtensions,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_open_extensions_btn")
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    Text("Загрузки", style = MaterialTheme.typography.labelMedium)
+                    SettingsSwitch("Спрашивать папку перед скачиванием", settings.askDownloadLocation) {
+                        viewModel.setAskDownloadLocation(it)
+                    }
+                    SettingsSwitch("Сразу открывать скачанные файлы", settings.autoOpenDownloads) {
+                        viewModel.setAutoOpenDownloads(it)
+                    }
+                    SettingsSwitch("Уведомления о загрузках", settings.downloadNotifications) {
+                        viewModel.setDownloadNotifications(it)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Управление расширениями (${extensions.size})")
+                        OutlinedButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.weight(1f)) {
+                            Text("Папка сохранения", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(onClick = onOpenDownloads, modifier = Modifier.weight(1f)) {
+                            Text("Открыть загрузки", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
 
-            // 6. О NexaSearch
+            // 2. Оформление (строго 3 режима: Светлая, Тёмная, Системная)
             item {
-                SettingsSectionCard(title = "О NexaSearch", icon = Icons.Default.Info) {
+                SettingsSectionCard(title = "Оформление", icon = Icons.Default.Palette) {
+                    Text("Тема оформления", style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.SYSTEM).forEach { mode ->
+                            FilterChip(
+                                selected = settings.themeMode == mode,
+                                onClick = { viewModel.setThemeMode(mode) },
+                                label = { Text(mode.labelRu) },
+                                modifier = Modifier.testTag("theme_mode_chip_${mode.id}")
+                            )
+                        }
+                    }
+                    Text(
+                        text = "«Системная» автоматически подстраивается под текущую тему Android.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+                    Text("Акцентный цвет", style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        AccentPreset.entries.forEach { preset ->
+                            val selected = settings.accentPreset == preset && !settings.dynamicColor
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        viewModel.setDynamicColor(false)
+                                        viewModel.setAccentPreset(preset)
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(preset.primaryLight)
+                                        .border(
+                                            width = if (selected) 3.dp else 0.dp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            shape = CircleShape
+                                        )
+                                )
+                            }
+                        }
+                    }
+
+                    SettingsSwitch("Material You (цвета системы)", settings.dynamicColor) {
+                        viewModel.setDynamicColor(it)
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+                    Text("Размер интерфейса", style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        UiScalePreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = settings.uiScalePreset == preset,
+                                onClick = { viewModel.setUiScalePreset(preset) },
+                                label = { Text(preset.labelRu) }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+                    Text("Фон стартовой страницы", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        WallpaperPreset.entries.filter { it != WallpaperPreset.CUSTOM }.forEach { wp ->
+                            FilterChip(
+                                selected = settings.wallpaperPreset == wp,
+                                onClick = { viewModel.setWallpaperPreset(wp) },
+                                label = { Text(wp.labelRu) }
+                            )
+                        }
+                    }
+
+                    SettingsSwitch("Скрывать адресную и нижнюю панели при прокрутке", settings.hideBottomBarOnScroll) {
+                        viewModel.setHideBottomBarOnScroll(it)
+                    }
+                    SettingsSwitch("Превью страниц во вкладках", settings.showTabGridPreviews) {
+                        viewModel.setShowTabGridPreviews(it)
+                    }
+                }
+            }
+
+            // 3. Конфиденциальность
+            item {
+                SettingsSectionCard(title = "Конфиденциальность", icon = Icons.Default.Lock) {
+                    SettingsSwitch("Сохранять историю посещений", settings.saveHistory) {
+                        viewModel.setSaveHistory(it)
+                    }
+                    SettingsSwitch("Запретить отслеживание (Do Not Track)", settings.doNotTrack) {
+                        viewModel.setDoNotTrack(it)
+                    }
+                    SettingsSwitch("Сторонние файлы cookie", settings.acceptThirdPartyCookies) {
+                        viewModel.setAcceptThirdPartyCookies(it)
+                    }
+
+                    if (sitePermissions.isNotEmpty()) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        Text("Сайты с индивидуальными правами", style = MaterialTheme.typography.labelMedium)
+                        sitePermissions.forEach { sp ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp)
+                            ) {
+                                Text(sp.host, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { viewModel.deleteSitePermission(sp.host) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Сбросить права для ${sp.host}")
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { showClearDataDialog = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Очистить историю, кэш и cookie")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = onOpenHistory, modifier = Modifier.weight(1f)) {
+                            Text("История")
+                        }
+                        OutlinedButton(onClick = onOpenBookmarks, modifier = Modifier.weight(1f)) {
+                            Text("Закладки")
+                        }
+                    }
+                }
+            }
+
+            // 4. Безопасность
+            item {
+                SettingsSectionCard(title = "Безопасность", icon = Icons.Default.Shield) {
+                    SettingsSwitch("Предупреждать об опасных сайтах", settings.phishingProtection) {
+                        viewModel.setPhishingProtection(it)
+                    }
+                    SettingsSwitch("Всегда открывать сайты по HTTPS", settings.httpsUpgrade) {
+                        viewModel.setHttpsUpgrade(it)
+                    }
+                    SettingsSwitch("Предлагать сохранение паролей", settings.passwordSavingEnabled) {
+                        viewModel.setPasswordSavingEnabled(it)
+                    }
+                    SettingsSwitch("Автозаполнение сохранённых паролей", settings.passwordAutofillEnabled) {
+                        viewModel.setPasswordAutofillEnabled(it)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Проверка SSL/TLS сертификатов включена. Обновление страниц выполняется только по кнопке «Обновить».",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // 5. VPN
+            item {
+                SettingsSectionCard(title = "VPN", icon = Icons.Default.VpnLock) {
+                    Text(
+                        text = "Статус: ${vpnState.status.labelRu}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Защищённое подключение и выбор доступных серверов без отображения служебных параметров.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onOpenVpn,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_open_vpn_btn")
+                    ) {
+                        Icon(Icons.Default.VpnLock, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Открыть Nexa VPN")
+                    }
+                }
+            }
+
+            // 6. Блокировка рекламы и трекеров
+            item {
+                val adBlockExceptions = remember(sitePermissions) {
+                    sitePermissions.filter { it.adBlockDisabled }
+                }
+                SettingsSectionCard(title = "Блокировка рекламы и трекеров", icon = Icons.Default.Block) {
+                    SettingsSwitch("Блокировка рекламы", settings.adBlockEnabled) {
+                        viewModel.setAdBlockEnabled(it)
+                    }
+                    SettingsSwitch("Защита от трекеров", settings.trackerProtectionEnabled) {
+                        viewModel.setTrackerProtectionEnabled(it)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedButton(
+                            onClick = { viewModel.updateAdBlockFilters() },
+                            enabled = !adBlockStats.isUpdating,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (adBlockStats.isUpdating) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text("Обновить фильтры", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = { showAddExceptionDialog = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Исключение", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Правил фильтров: ${adBlockStats.totalRuleCount} · Заблокировано в сессии: ${adBlockStats.sessionBlockedCount}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { showAdBlockLogDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_adblock_log_btn")
+                    ) {
+                        Icon(Icons.Default.Policy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Журнал блокировок (${blockedRequestsLog.size})")
+                    }
+
+                    if (adBlockExceptions.isNotEmpty()) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        Text("Сайты с отключённой блокировкой", style = MaterialTheme.typography.labelMedium)
+                        adBlockExceptions.forEach { sp ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp)
+                            ) {
+                                Text(sp.host, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { viewModel.toggleSiteAdBlockException(sp.host) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Включить защиту для ${sp.host}")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 7. Аккаунты (Google Sign-In / Passkeys / 2FA + менеджер паролей)
+            item {
+                SettingsSectionCard(title = "Аккаунты", icon = Icons.Default.AccountCircle) {
+                    val session = googleAuthState.session
+                    if (session != null) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = session.displayName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = session.email,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Выполнен официальный вход Google (Passkeys и 2FA защищены Google).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NexaSecureGreen
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { viewModel.signOutGoogle(activity) },
+                            enabled = !googleAuthState.isBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_google_sign_out_btn")
+                        ) {
+                            Text("Выйти из аккаунта Google")
+                        }
+                    } else {
+                        Text(
+                            text = "Вход через официальный Android Credential Manager с поддержкой ключей доступа (Passkeys), биометрии и двухфакторной аутентификации Google (2FA).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                if (activity != null) {
+                                    viewModel.signInWithGoogle(activity)
+                                }
+                            },
+                            enabled = !googleAuthState.isBusy && activity != null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_google_sign_in_btn")
+                        ) {
+                            if (googleAuthState.isBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text("Войти через Google (Passkey / 2FA)")
+                        }
+                        if (!googleAuthState.isConfigured) {
+                            Text(
+                                text = "Требуется настроить OAuth Web Client ID (GOOGLE_WEB_CLIENT_ID) в Secrets / .env перед сборкой.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                    }
+
+                    googleAuthState.statusMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NexaSecureGreen,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                    googleAuthState.errorMessage?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NexaDangerRed,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+                    OutlinedButton(
+                        onClick = onOpenPasswords,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_open_passwords_btn")
+                    ) {
+                        Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Управление паролями (${savedCredentials.size})")
+                    }
+                }
+            }
+
+            // 8. О приложении
+            item {
+                SettingsSectionCard(title = "О приложении", icon = Icons.Default.Info) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         NexaLogoMark(size = 44.dp, animated = false)
                         Spacer(Modifier.width(12.dp))
@@ -563,6 +691,17 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onOpenExtensions,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_open_extensions_btn")
+                    ) {
+                        Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Управление расширениями (${extensions.size})")
                     }
                 }
             }

@@ -44,13 +44,16 @@ import com.example.data.prefs.SearchEngine
 import com.example.data.prefs.UiScalePreset
 import com.example.data.prefs.UserAgentPreset
 import com.example.data.prefs.WallpaperPreset
-import com.example.data.prefs.WebThemeMode
 import com.example.manager.BlockedRequestEntry
 import com.example.manager.BookmarkExchangeHelper
 import com.example.manager.DownloadEvent
+import com.example.manager.GoogleAuthManager
+import com.example.manager.GoogleAuthUiState
 import com.example.manager.SearchSuggestion
 import com.example.manager.TranslationLanguage
 import com.example.manager.TranslationManager
+import com.example.manager.WebAppInstallHelper
+import com.example.manager.WebAppInstallPrompt
 import com.example.manager.WebViewPoolManager
 import com.example.ui.browser.NexaWebScripts
 import com.example.ui.model.AppDestination
@@ -96,6 +99,65 @@ import java.net.URLEncoder
 import java.util.UUID
 import kotlin.math.ceil
 
+/**
+ * Pure scroll-direction tracker with cumulative delta hysteresis and transition cooldown
+ * so address and bottom bars hide/show smoothly without jitter or WebView resize feedback loops.
+ */
+class ChromeScrollVisibilityTracker(
+    private val topAlwaysVisiblePx: Int = 36,
+    private val hideAfterScrollPx: Int = 160,
+    private val hideDeltaPx: Int = 64,
+    private val showDeltaPx: Int = 42,
+    private val jitterDeadzonePx: Int = 3,
+    private val transitionCooldownMs: Long = 320L
+) {
+    private var accumulatedDelta: Int = 0
+    private var lastTransitionAtMs: Long = -transitionCooldownMs
+    var isVisible: Boolean = true
+        private set
+
+    fun reset() {
+        accumulatedDelta = 0
+        isVisible = true
+        lastTransitionAtMs = -transitionCooldownMs
+    }
+
+    fun onScroll(
+        scrollY: Int,
+        deltaY: Int,
+        enabled: Boolean,
+        nowMs: Long = android.os.SystemClock.uptimeMillis()
+    ): Boolean {
+        if (!enabled || scrollY <= topAlwaysVisiblePx) {
+            accumulatedDelta = 0
+            if (!isVisible) {
+                isVisible = true
+                lastTransitionAtMs = nowMs
+            }
+            return isVisible
+        }
+        if (kotlin.math.abs(deltaY) < jitterDeadzonePx) return isVisible
+        if (nowMs - lastTransitionAtMs < transitionCooldownMs) return isVisible
+
+        if ((deltaY > 0 && accumulatedDelta < 0) || (deltaY < 0 && accumulatedDelta > 0)) {
+            accumulatedDelta = deltaY
+        } else {
+            accumulatedDelta += deltaY
+        }
+
+        if (isVisible && scrollY > hideAfterScrollPx && accumulatedDelta >= hideDeltaPx) {
+            isVisible = false
+            accumulatedDelta = 0
+            lastTransitionAtMs = nowMs
+        } else if (!isVisible && accumulatedDelta <= -showDeltaPx) {
+            isVisible = true
+            accumulatedDelta = 0
+            lastTransitionAtMs = nowMs
+        }
+        return isVisible
+    }
+}
+
 class BrowserViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as NexaApplication
     private val db = app.database
@@ -109,6 +171,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     val extensionManager = app.extensionManager
     val vpnManager = app.vpnManager
     val vpnState: StateFlow<VpnUiState> = vpnManager.state
+    val googleAuthManager: GoogleAuthManager = app.googleAuthManager
+    val googleAuthState: StateFlow<GoogleAuthUiState> = googleAuthManager.state
     val adBlockStats = adBlockManager.stats
     val blockedRequestsLog: StateFlow<List<BlockedRequestEntry>> = adBlockManager.blockedLog
     val webViewPool = WebViewPoolManager(application)
@@ -171,6 +235,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _isFullscreen = MutableStateFlow(false)
     val isFullscreen: StateFlow<Boolean> = _isFullscreen.asStateFlow()
 
+    private val chromeScrollTracker = ChromeScrollVisibilityTracker()
+
+    private val _isTopBarVisible = MutableStateFlow(true)
+    val isTopBarVisible: StateFlow<Boolean> = _isTopBarVisible.asStateFlow()
+
     private val _isBottomBarVisible = MutableStateFlow(true)
     val isBottomBarVisible: StateFlow<Boolean> = _isBottomBarVisible.asStateFlow()
 
@@ -182,6 +251,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     private val _qrShareUrl = MutableStateFlow<String?>(null)
     val qrShareUrl: StateFlow<String?> = _qrShareUrl.asStateFlow()
+
+    private val _webAppInstallPrompt = MutableStateFlow<WebAppInstallPrompt?>(null)
+    val webAppInstallPrompt: StateFlow<WebAppInstallPrompt?> = _webAppInstallPrompt.asStateFlow()
 
     private val _pdfUriToView = MutableStateFlow<Uri?>(null)
     val pdfUriToView: StateFlow<Uri?> = _pdfUriToView.asStateFlow()
@@ -409,7 +481,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             _activeTabId.value = newTab.id
             destinationBackStack.clear()
             _destination.value = AppDestination.BROWSER
-            _isBottomBarVisible.value = true
+            showBrowserChrome()
             _loginFormDetected.value = false
             _activeTabScrollY.value = 0
             if (!isPrivate) {
@@ -430,7 +502,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _activeTabId.value = tabId
         destinationBackStack.clear()
         _destination.value = AppDestination.BROWSER
-        _isBottomBarVisible.value = true
+        showBrowserChrome()
         _findInPage.value = FindInPageState()
         _loginFormDetected.value = false
         _activeTabScrollY.value = 0
@@ -493,7 +565,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             persistActiveTabId(targetNormal.id)
         }
         _destination.value = AppDestination.BROWSER
-        _isBottomBarVisible.value = true
+        showBrowserChrome()
         _findInPage.value = FindInPageState()
         persistNormalTabs()
         showIslandNotice("Приватный режим завершён")
@@ -536,7 +608,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 persistActiveTabId(targetNormal.id)
             }
             _destination.value = AppDestination.BROWSER
-            _isBottomBarVisible.value = true
+            showBrowserChrome()
             persistNormalTabs()
             showIslandNotice("Приватный режим завершён")
             return
@@ -625,7 +697,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _activeTabId.value = copyId
         destinationBackStack.clear()
         _destination.value = AppDestination.BROWSER
-        _isBottomBarVisible.value = true
+        showBrowserChrome()
         _loginFormDetected.value = false
         _activeTabScrollY.value = 0
         if (!copy.isPrivate) {
@@ -761,7 +833,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun goHome() {
         val current = activeTab.value
         _isOmniboxFocused.value = false
-        _isBottomBarVisible.value = true
+        showBrowserChrome()
         _findInPage.value = FindInPageState()
         _readerArticle.value = null
         _linkLongPressPrompt.value = null
@@ -815,7 +887,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 pageLoadError = null
             )
         }
-        _isBottomBarVisible.value = true
+        showBrowserChrome()
         _findInPage.value = FindInPageState()
         _loginFormDetected.value = false
         _activeTabScrollY.value = 0
@@ -865,6 +937,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
             _loginFormDetected.value = false
             _activeTabScrollY.value = 0
+            showBrowserChrome()
         }
         updateTab(tabId) {
             it.copy(
@@ -1058,6 +1131,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun setOmniboxFocused(focused: Boolean) {
         _isOmniboxFocused.value = focused
         if (focused) {
+            showBrowserChrome()
             onOmniboxQueryChanged(activeTab.value?.url ?: "")
         }
     }
@@ -1077,17 +1151,40 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun showBrowserChrome() {
+        chromeScrollTracker.reset()
+        _isTopBarVisible.value = true
+        _isBottomBarVisible.value = true
+    }
+
+    fun onWebScrollChanged(tabId: String, scrollY: Int, deltaY: Int) {
+        if (activeTab.value?.id != tabId) return
+        _activeTabScrollY.value = scrollY
+        val enabled = settings.value.hideBottomBarOnScroll &&
+            !_isFullscreen.value &&
+            !_isOmniboxFocused.value &&
+            !_findInPage.value.isVisible &&
+            !_translationState.value.isBarVisible &&
+            activeTab.value?.isHomePage != true
+        val visible = chromeScrollTracker.onScroll(scrollY = scrollY, deltaY = deltaY, enabled = enabled)
+        if (_isTopBarVisible.value != visible) _isTopBarVisible.value = visible
+        if (_isBottomBarVisible.value != visible) _isBottomBarVisible.value = visible
+    }
+
     fun onScrollDirectionChanged(scrollingDown: Boolean) {
-        if (!settings.value.hideBottomBarOnScroll || _isFullscreen.value) {
-            _isBottomBarVisible.value = true
+        if (!settings.value.hideBottomBarOnScroll || _isFullscreen.value || _isOmniboxFocused.value) {
+            showBrowserChrome()
             return
         }
-        _isBottomBarVisible.value = !scrollingDown
+        val visible = !scrollingDown
+        _isTopBarVisible.value = visible
+        _isBottomBarVisible.value = visible
     }
 
     fun onScrollYChanged(tabId: String, scrollY: Int) {
         if (activeTab.value?.id == tabId) {
             _activeTabScrollY.value = scrollY
+            if (scrollY <= 36) showBrowserChrome()
         }
     }
 
@@ -1097,7 +1194,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         wv.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'});", null)
         wv.scrollTo(0, 0)
         _activeTabScrollY.value = 0
-        _isBottomBarVisible.value = true
+        showBrowserChrome()
     }
 
     // Password Manager & Autofill
@@ -1505,6 +1602,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     // Find in Page
     fun openFindInPage() {
+        showBrowserChrome()
         _findInPage.value = FindInPageState(isVisible = true)
     }
 
@@ -1797,14 +1895,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    // AmneziaWG VPN profile import helpers
+    // VPN profile import helpers
     fun importVpnConfigUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val fileName = runCatching {
                 app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                     if (c.moveToFirst()) c.getString(0) else null
                 }
-            }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Custom-AWG"
+            }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Мой сервер"
 
             val rawText = runCatching {
                 app.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
@@ -1814,10 +1912,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 showIslandNotice("Не удалось прочитать .conf файл", isWarning = true)
                 return@launch
             }
-            val hint = fileName.substringBeforeLast('.').ifBlank { "Custom-AWG" }
+            val hint = fileName.substringBeforeLast('.').ifBlank { "Мой сервер" }
             vpnManager.importConfig(rawText, hint)
                 .onSuccess { profile ->
-                    showIslandNotice("Добавлен узел VPN: ${profile.serverCode}")
+                    showIslandNotice("Сервер добавлен: ${profile.serverCode}")
                 }
                 .onFailure { err ->
                     showIslandNotice(err.message ?: "Ошибка импорта конфигурации VPN", isWarning = true)
@@ -1826,13 +1924,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun importVpnConfigText(name: String, rawConf: String) {
-        val hint = name.trim().ifBlank { "Custom-AWG" }
+        val hint = name.trim().ifBlank { "Мой сервер" }
         vpnManager.importConfig(rawConf, hint)
             .onSuccess { profile ->
-                showIslandNotice("Добавлен узел VPN: ${profile.serverCode}")
+                showIslandNotice("Сервер добавлен: ${profile.serverCode}")
             }
             .onFailure { err ->
-                showIslandNotice(err.message ?: "Некорректный формат AmneziaWG", isWarning = true)
+                showIslandNotice(err.message ?: "Неверный формат конфигурации VPN", isWarning = true)
             }
     }
 
@@ -1891,24 +1989,54 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         printManager?.print(jobName, adapter, PrintAttributes.Builder().build())
     }
 
-    // Pin shortcut to Android home screen
+    // Install current site as a standalone WebApp on home screen
     fun pinCurrentPageToHomeScreen() {
+        prepareWebAppInstall()
+    }
+
+    fun prepareWebAppInstall() {
         val tab = activeTab.value ?: return
-        if (tab.isHomePage) return
-        if (ShortcutManagerCompat.isRequestPinShortcutSupported(app)) {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(tab.url)).apply {
-                setPackage(app.packageName)
+        if (tab.isHomePage || tab.url.isBlank()) return
+        val wv = webViewPool.getLiveWebView(tab.id)
+        if (wv != null && settings.value.enableJavaScript) {
+            wv.evaluateJavascript(NexaWebScripts.EXTRACT_WEBAPP_META_JS) { rawMeta ->
+                viewModelScope.launch {
+                    _webAppInstallPrompt.value = WebAppInstallHelper.resolveInstallPrompt(
+                        pageUrl = tab.url,
+                        fallbackTitle = tab.title,
+                        rawJsMeta = rawMeta
+                    )
+                }
             }
-            val shortcut = ShortcutInfoCompat.Builder(app, "site_${tab.url.hashCode()}")
-                .setShortLabel(tab.title.take(24).ifBlank { Uri.parse(tab.url).host ?: "Сайт" })
-                .setLongLabel(tab.title.ifBlank { tab.url })
-                .setIcon(IconCompat.createWithResource(app, R.mipmap.ic_launcher))
-                .setIntent(intent)
-                .build()
-            ShortcutManagerCompat.requestPinShortcut(app, shortcut, null)
-            showIslandNotice("Запрос на добавление ярлыка отправлен")
         } else {
-            showIslandNotice("Лаунчер не поддерживает добавление ярлыков", isWarning = true)
+            viewModelScope.launch {
+                _webAppInstallPrompt.value = WebAppInstallHelper.resolveInstallPrompt(
+                    pageUrl = tab.url,
+                    fallbackTitle = tab.title,
+                    rawJsMeta = null
+                )
+            }
+        }
+    }
+
+    fun dismissWebAppInstallPrompt() {
+        _webAppInstallPrompt.value = null
+    }
+
+    fun confirmWebAppInstall(customTitle: String) {
+        val prompt = _webAppInstallPrompt.value ?: return
+        _webAppInstallPrompt.value = null
+        val requested = WebAppInstallHelper.requestPinWebAppShortcut(
+            context = app,
+            metadata = prompt.metadata,
+            customTitle = customTitle,
+            iconBitmap = prompt.iconBitmap
+        )
+        if (requested) {
+            val label = customTitle.trim().ifBlank { prompt.metadata.appName }
+            showIslandNotice("Приложение «$label» добавлено на экран")
+        } else {
+            showIslandNotice("Лаунчер не поддерживает добавление веб-приложений", isWarning = true)
         }
     }
 
@@ -2290,7 +2418,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun setShowRecentSitesWidget(show: Boolean) = viewModelScope.launch { settingsManager.updateShowRecentSitesWidget(show) }
     fun setStartPageColumns(columns: Int) = viewModelScope.launch { settingsManager.updateStartPageColumns(columns) }
     fun setStartPageTransparency(alpha: Float) = viewModelScope.launch { settingsManager.updateStartPageTransparency(alpha) }
-    fun setHideBottomBarOnScroll(hide: Boolean) = viewModelScope.launch { settingsManager.updateHideBottomBarOnScroll(hide) }
+    fun setHideBottomBarOnScroll(hide: Boolean) = viewModelScope.launch {
+        settingsManager.updateHideBottomBarOnScroll(hide)
+        if (!hide) showBrowserChrome()
+    }
     fun setShowNexaIsland(show: Boolean) = viewModelScope.launch { settingsManager.updateShowNexaIsland(show) }
     fun setRestoreTabsOnLaunch(restore: Boolean) = viewModelScope.launch { settingsManager.updateRestoreTabsOnLaunch(restore) }
     fun setShowTabGridPreviews(show: Boolean) = viewModelScope.launch { settingsManager.updateShowTabGridPreviews(show) }
@@ -2314,7 +2445,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun setAskDownloadLocation(ask: Boolean) = viewModelScope.launch { settingsManager.updateAskDownloadLocation(ask) }
     fun setAutoOpenDownloads(enabled: Boolean) = viewModelScope.launch { settingsManager.updateAutoOpenDownloads(enabled) }
     fun setAutoTranslateEnabled(enabled: Boolean) = viewModelScope.launch { settingsManager.updateAutoTranslateEnabled(enabled) }
-    fun setWebThemeMode(mode: WebThemeMode) = viewModelScope.launch { settingsManager.updateWebThemeMode(mode) }
+    fun signInWithGoogle(activity: android.app.Activity) = viewModelScope.launch {
+        googleAuthManager.signInWithGoogle(activity)
+    }
+    fun signOutGoogle(activity: android.app.Activity? = null) = viewModelScope.launch {
+        googleAuthManager.signOut(activity)
+    }
     fun setPasswordSavingEnabled(enabled: Boolean) = viewModelScope.launch { settingsManager.updatePasswordSavingEnabled(enabled) }
     fun setPasswordAutofillEnabled(enabled: Boolean) = viewModelScope.launch { settingsManager.updatePasswordAutofillEnabled(enabled) }
     fun setBackgroundMediaPlayback(enabled: Boolean) = viewModelScope.launch {

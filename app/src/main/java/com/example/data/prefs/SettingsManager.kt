@@ -82,7 +82,7 @@ enum class WallpaperPreset(val id: String, val labelRu: String) {
     CUSTOM("custom", "Своё фото");
 
     companion object {
-        fun fromId(id: String): WallpaperPreset = entries.firstOrNull { it.id == id } ?: AURORA
+        fun fromId(id: String): WallpaperPreset = entries.firstOrNull { it.id == id } ?: MINIMAL
     }
 }
 
@@ -114,16 +114,6 @@ enum class UserAgentPreset(val id: String, val labelRu: String, val uaString: St
     }
 }
 
-enum class WebThemeMode(val id: String, val labelRu: String) {
-    MATCH_APP("match_app", "Как в системе"),
-    LIGHT("light", "Светлая"),
-    DARK("dark", "Тёмная");
-
-    companion object {
-        fun fromId(id: String): WebThemeMode = entries.firstOrNull { it.id == id } ?: MATCH_APP
-    }
-}
-
 data class BrowserSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accentPreset: AccentPreset = AccentPreset.VIOLET,
@@ -133,7 +123,7 @@ data class BrowserSettings(
     val customSearchName: String = "",
     val customSearchUrlTemplate: String = "",
     val enableSearchSuggestions: Boolean = true,
-    val wallpaperPreset: WallpaperPreset = WallpaperPreset.AURORA,
+    val wallpaperPreset: WallpaperPreset = WallpaperPreset.MINIMAL,
     val customWallpaperPath: String = "",
     val homeLayoutStyle: HomeLayoutStyle = HomeLayoutStyle.EDITORIAL,
     val showClockWidget: Boolean = true,
@@ -173,7 +163,6 @@ data class BrowserSettings(
     val translationSourceLang: String = "auto",
     val translationTargetLang: String = "ru",
     val autoTranslateEnabled: Boolean = false,
-    val webThemeMode: WebThemeMode = WebThemeMode.MATCH_APP,
     val passwordSavingEnabled: Boolean = true,
     val passwordAutofillEnabled: Boolean = true,
     val backgroundMediaPlayback: Boolean = true
@@ -229,8 +218,6 @@ class SettingsManager(private val context: Context) {
         val TRANSLATION_SOURCE_LANG = stringPreferencesKey("translation_source_lang")
         val TRANSLATION_LANG = stringPreferencesKey("translation_lang")
         val AUTO_TRANSLATE_ENABLED = booleanPreferencesKey("auto_translate_enabled")
-        val FORCE_DARK_WEB_PAGES = booleanPreferencesKey("force_dark_web_pages")
-        val WEB_THEME_MODE = stringPreferencesKey("web_theme_mode")
         val PASSWORD_SAVING_ENABLED = booleanPreferencesKey("password_saving_enabled")
         val PASSWORD_AUTOFILL_ENABLED = booleanPreferencesKey("password_autofill_enabled")
         val BACKGROUND_MEDIA_PLAYBACK = booleanPreferencesKey("background_media_playback")
@@ -246,7 +233,7 @@ class SettingsManager(private val context: Context) {
             customSearchName = prefs[Keys.CUSTOM_SEARCH_NAME] ?: "",
             customSearchUrlTemplate = prefs[Keys.CUSTOM_SEARCH_URL] ?: "",
             enableSearchSuggestions = prefs[Keys.SEARCH_SUGGESTIONS] ?: true,
-            wallpaperPreset = WallpaperPreset.fromId(prefs[Keys.WALLPAPER_PRESET] ?: WallpaperPreset.AURORA.id),
+            wallpaperPreset = WallpaperPreset.fromId(prefs[Keys.WALLPAPER_PRESET] ?: WallpaperPreset.MINIMAL.id),
             customWallpaperPath = prefs[Keys.CUSTOM_WALLPAPER_PATH] ?: "",
             homeLayoutStyle = HomeLayoutStyle.fromId(prefs[Keys.HOME_LAYOUT_STYLE] ?: HomeLayoutStyle.EDITORIAL.id),
             showClockWidget = prefs[Keys.SHOW_CLOCK_WIDGET] ?: true,
@@ -286,8 +273,6 @@ class SettingsManager(private val context: Context) {
             translationSourceLang = prefs[Keys.TRANSLATION_SOURCE_LANG] ?: "auto",
             translationTargetLang = prefs[Keys.TRANSLATION_LANG] ?: "ru",
             autoTranslateEnabled = prefs[Keys.AUTO_TRANSLATE_ENABLED] ?: false,
-            webThemeMode = prefs[Keys.WEB_THEME_MODE]?.let { WebThemeMode.fromId(it) }
-                ?: if (prefs[Keys.FORCE_DARK_WEB_PAGES] == true) WebThemeMode.DARK else WebThemeMode.MATCH_APP,
             passwordSavingEnabled = prefs[Keys.PASSWORD_SAVING_ENABLED] ?: true,
             passwordAutofillEnabled = prefs[Keys.PASSWORD_AUTOFILL_ENABLED] ?: true,
             backgroundMediaPlayback = prefs[Keys.BACKGROUND_MEDIA_PLAYBACK] ?: true
@@ -353,7 +338,6 @@ class SettingsManager(private val context: Context) {
     suspend fun updateTranslationSourceLang(langCode: String) = edit { it[Keys.TRANSLATION_SOURCE_LANG] = langCode }
     suspend fun updateTranslationTargetLang(langCode: String) = edit { it[Keys.TRANSLATION_LANG] = langCode }
     suspend fun updateAutoTranslateEnabled(enabled: Boolean) = edit { it[Keys.AUTO_TRANSLATE_ENABLED] = enabled }
-    suspend fun updateWebThemeMode(mode: WebThemeMode) = edit { it[Keys.WEB_THEME_MODE] = mode.id }
     suspend fun updatePasswordSavingEnabled(enabled: Boolean) = edit { it[Keys.PASSWORD_SAVING_ENABLED] = enabled }
     suspend fun updatePasswordAutofillEnabled(enabled: Boolean) = edit { it[Keys.PASSWORD_AUTOFILL_ENABLED] = enabled }
     suspend fun updateBackgroundMediaPlayback(enabled: Boolean) = edit { it[Keys.BACKGROUND_MEDIA_PLAYBACK] = enabled }

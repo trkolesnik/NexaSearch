@@ -28,10 +28,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,12 +91,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,6 +115,7 @@ import com.example.data.db.DownloadEntity
 import com.example.data.prefs.UserAgentPreset
 import com.example.manager.DownloadManagerHelper
 import com.example.manager.TranslationLanguage
+import com.example.manager.WebAppInstallPrompt
 import com.example.ui.browser.NexaWebScripts
 import com.example.ui.browser.NexaWebViewContainer
 import com.example.ui.components.AutofillSuggestionBar
@@ -172,9 +181,16 @@ class MainActivity : ComponentActivity() {
             )
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                var previousAppliedMode by remember { mutableStateOf<ThemeMode?>(null) }
                 LaunchedEffect(settings.themeMode) {
+                    val mode = settings.themeMode
+                    val prev = previousAppliedMode
+                    previousAppliedMode = mode
+                    if (mode == ThemeMode.SYSTEM && (prev == null || prev == ThemeMode.SYSTEM)) {
+                        return@LaunchedEffect
+                    }
                     val uiModeManager = getSystemService(UiModeManager::class.java)
-                    val targetMode = when (settings.themeMode) {
+                    val targetMode = when (mode) {
                         ThemeMode.DARK -> UiModeManager.MODE_NIGHT_YES
                         ThemeMode.LIGHT -> UiModeManager.MODE_NIGHT_NO
                         ThemeMode.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
@@ -330,6 +346,7 @@ private fun NexaSearchRoot(
     val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
     val isOmniboxFocused by viewModel.isOmniboxFocused.collectAsStateWithLifecycle()
     val isFullscreen by viewModel.isFullscreen.collectAsStateWithLifecycle()
+    val isTopBarVisible by viewModel.isTopBarVisible.collectAsStateWithLifecycle()
     val isBottomBarVisible by viewModel.isBottomBarVisible.collectAsStateWithLifecycle()
     val islandState by viewModel.islandState.collectAsStateWithLifecycle()
     val quickLinks by viewModel.quickLinks.collectAsStateWithLifecycle()
@@ -343,6 +360,7 @@ private fun NexaSearchRoot(
     val findInPage by viewModel.findInPage.collectAsStateWithLifecycle()
     val readerArticle by viewModel.readerArticle.collectAsStateWithLifecycle()
     val qrShareUrl by viewModel.qrShareUrl.collectAsStateWithLifecycle()
+    val webAppInstallPrompt by viewModel.webAppInstallPrompt.collectAsStateWithLifecycle()
     val pdfUriToView by viewModel.pdfUriToView.collectAsStateWithLifecycle()
     val phishingPrompt by viewModel.phishingPrompt.collectAsStateWithLifecycle()
     val sslWarningPrompt by viewModel.sslWarningPrompt.collectAsStateWithLifecycle()
@@ -467,7 +485,7 @@ private fun NexaSearchRoot(
         if (res.resultCode == Activity.RESULT_OK) {
             viewModel.vpnManager.connect()
         } else {
-            viewModel.showIslandNotice("Для работы AmneziaWG VPN нужно системное разрешение", isWarning = true)
+            viewModel.showIslandNotice("Для работы VPN нужно системное разрешение", isWarning = true)
         }
     }
 
@@ -704,6 +722,14 @@ private fun NexaSearchRoot(
                             .padding(bottom = if (isFullscreen || isInPipMode) 0.dp else innerPadding.calculateBottomPadding())
                     ) {
                         if (!isFullscreen && !isInPipMode && tab != null) {
+                            if (!tab.isHomePage && !isOmniboxFocused && !findInPage.isVisible) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.background)
+                                        .statusBarsPadding()
+                                )
+                            }
                             if (findInPage.isVisible) {
                                 FindInPageBar(
                                     state = findInPage,
@@ -713,28 +739,43 @@ private fun NexaSearchRoot(
                                     onClose = { viewModel.closeFindInPage() }
                                 )
                             } else if (!tab.isHomePage && !isOmniboxFocused) {
-                                NexaAddressBar(
-                                    tab = tab,
-                                    isFocused = false,
-                                    suggestions = suggestions,
-                                    onFocusChange = { viewModel.setOmniboxFocused(it) },
-                                    onQueryChange = { viewModel.onOmniboxQueryChanged(it) },
-                                    onSubmit = { viewModel.submitInput(it) },
-                                    onRefreshOrStop = { viewModel.reloadOrStop() },
-                                    onShowSecurityInfo = { showSecurityDialog = true },
-                                    onShare = {
-                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_SUBJECT, tab.title)
-                                            putExtra(Intent.EXTRA_TEXT, tab.url)
-                                        }
-                                        context.startActivity(Intent.createChooser(shareIntent, "Поделиться ссылкой"))
-                                    },
-                                    onQrScan = { viewModel.navigateTo(AppDestination.QR_SCANNER) },
-                                    onVoiceSearch = launchVoiceSearch,
-                                    onExitIncognito = { viewModel.exitIncognitoMode() },
-                                    onSwitchTab = { delta -> viewModel.switchAdjacentTab(delta) }
-                                )
+                                val shouldShowAddressBar =
+                                    isTopBarVisible || isImeVisible || translationState.isBarVisible || !settings.hideBottomBarOnScroll
+                                AnimatedVisibility(
+                                    visible = shouldShowAddressBar,
+                                    enter = expandVertically(
+                                        animationSpec = tween(durationMillis = 200),
+                                        expandFrom = Alignment.Top
+                                    ) + fadeIn(animationSpec = tween(durationMillis = 150)),
+                                    exit = shrinkVertically(
+                                        animationSpec = tween(durationMillis = 200),
+                                        shrinkTowards = Alignment.Top
+                                    ) + fadeOut(animationSpec = tween(durationMillis = 130))
+                                ) {
+                                    NexaAddressBar(
+                                        tab = tab,
+                                        isFocused = false,
+                                        suggestions = suggestions,
+                                        onFocusChange = { viewModel.setOmniboxFocused(it) },
+                                        onQueryChange = { viewModel.onOmniboxQueryChanged(it) },
+                                        onSubmit = { viewModel.submitInput(it) },
+                                        onRefreshOrStop = { viewModel.reloadOrStop() },
+                                        onShowSecurityInfo = { showSecurityDialog = true },
+                                        onShare = {
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_SUBJECT, tab.title)
+                                                putExtra(Intent.EXTRA_TEXT, tab.url)
+                                            }
+                                            context.startActivity(Intent.createChooser(shareIntent, "Поделиться ссылкой"))
+                                        },
+                                        onQrScan = { viewModel.navigateTo(AppDestination.QR_SCANNER) },
+                                        onVoiceSearch = launchVoiceSearch,
+                                        onExitIncognito = { viewModel.exitIncognitoMode() },
+                                        onSwitchTab = { delta -> viewModel.switchAdjacentTab(delta) },
+                                        showStatusBarPadding = false
+                                    )
+                                }
                                 TranslationControlBar(
                                     state = translationState,
                                     onSelectSourceLang = { viewModel.setTranslationSourceLang(it) },
@@ -983,7 +1024,7 @@ private fun NexaSearchRoot(
                 isDesktopUa = effectiveDesktopUa,
                 isAdBlockEnabled = effectiveAdBlock,
                 isVpnConnected = vpnState.status == VpnStatus.CONNECTED,
-                vpnServerLabel = activeVpnServer?.serverCode.orEmpty(),
+                vpnServerLabel = activeVpnServer?.let { if (it.isBuiltIn) it.countryRu else it.serverCode }.orEmpty(),
                 sessionBlockedCount = currentTab.blockedTrackersCount,
                 pageZoom = settings.pageTextZoom,
                 onDismiss = { showMenuSheet = false },
@@ -1331,9 +1372,105 @@ private fun NexaSearchRoot(
             )
         }
 
+        webAppInstallPrompt?.let { prompt ->
+            WebAppInstallDialog(
+                prompt = prompt,
+                onConfirm = { customTitle -> viewModel.confirmWebAppInstall(customTitle) },
+                onDismiss = { viewModel.dismissWebAppInstallPrompt() }
+            )
+        }
+
         // Branded Splash Screen Overlay
         NexaSplashOverlay(visible = showSplash)
     }
+}
+
+@Composable
+private fun WebAppInstallDialog(
+    prompt: WebAppInstallPrompt,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var titleInput by remember(prompt.metadata.startUrl) { mutableStateOf(prompt.metadata.appName) }
+    val previewBitmap = remember(prompt.iconBitmap) { prompt.iconBitmap?.asImageBitmap() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Установить приложение") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = prompt.metadata.themeColor?.let { Color(it) }
+                            ?: MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            if (previewBitmap != null) {
+                                Image(
+                                    bitmap = previewBitmap,
+                                    contentDescription = prompt.metadata.appName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(14.dp))
+                                )
+                            } else {
+                                Text(
+                                    text = prompt.metadata.appName.firstOrNull()?.uppercaseChar()?.toString() ?: "N",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = prompt.metadata.host,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Откроется как отдельное приложение",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = titleInput,
+                    onValueChange = { titleInput = it },
+                    label = { Text("Название на экране") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("webapp_install_title_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(titleInput) },
+                enabled = titleInput.isNotBlank(),
+                modifier = Modifier.testTag("webapp_install_confirm_btn")
+            ) {
+                Text("Установить")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Отмена")
+            }
+        }
+    )
 }
 
 @Composable
