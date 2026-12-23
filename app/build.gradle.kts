@@ -20,13 +20,6 @@ android {
     versionName = "2.4.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-    val googleWebClientId = (System.getenv("GOOGLE_WEB_CLIENT_ID")
-        ?: project.findProperty("GOOGLE_WEB_CLIENT_ID")?.toString()
-        ?: "")
-        .replace("\\", "\\\\")
-        .replace("\"", "\\\"")
-    buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -89,7 +82,6 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-  ignoreList.add("GOOGLE_WEB_CLIENT_ID")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -126,11 +118,11 @@ dependencies {
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
 
-  // Official Google Sign-In via Android Credential Manager (Passkeys & 2FA handled by Google)
+  // Android Credential Manager (used by WebView WebAuthn / Passkeys)
   // implementation(libs.firebase.auth)
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
-  implementation(libs.googleid)
+  // implementation(libs.googleid)
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)

@@ -18,7 +18,8 @@ data class VpnServerProfile(
     val obfuscationSummary: String,
     val isBuiltIn: Boolean = true,
     val pingMs: Int? = null,
-    val isPinging: Boolean = false
+    val isPinging: Boolean = false,
+    val pingFailed: Boolean = false
 ) {
     val endpoint: String get() = "$endpointHost:$endpointPort"
 }
@@ -32,10 +33,23 @@ data class VpnUiState(
     val rxBytes: Long = 0L,
     val txBytes: Long = 0L,
     val connectedSinceMs: Long = 0L,
+    val lastHandshakeMs: Long = 0L,
+    val isHandshakeEstablished: Boolean = false,
+    val isVerifyingHandshake: Boolean = false,
+    val statusDetailRu: String? = null,
     val autoReconnect: Boolean = true,
+    val mtu: Int = DEFAULT_SAFE_MTU,
+    val ipv4Only: Boolean = true,
+    val usePublicDns: Boolean = false,
     val errorMessage: String? = null,
-    val isCheckingIp: Boolean = false
-)
+    val isCheckingIp: Boolean = false,
+    val isPickingBestServer: Boolean = false
+) {
+    companion object {
+        const val DEFAULT_SAFE_MTU = 1280
+        val SUPPORTED_MTU_OPTIONS = listOf(1280, 1360, 1420)
+    }
+}
 
 data class ParsedAwgConfig(
     val normalizedText: String,
@@ -165,6 +179,135 @@ object AwgConfigParser {
             )
         )
     }
+
+    /**
+     * Applies runtime stability tuning without mutating the user's original stored .conf file:
+     * - Forces safe MTU (e.g. 1280) to prevent LTE/CGNAT fragmentation stalls.
+     * - Injects PersistentKeepalive (default 25s) into [Peer] when absent so NAT mappings stay open.
+     * - Optionally limits Address, DNS, and AllowedIPs to IPv4 only to avoid IPv6 timeout hangs.
+     * - Optionally overrides DNS with fast public resolvers (1.1.1.1, 8.8.8.8).
+     */
+    fun applyConnectionOptimizations(
+        normalizedText: String,
+        mtuOverride: Int = VpnUiState.DEFAULT_SAFE_MTU,
+        keepaliveSeconds: Int = 25,
+        ipv4Only: Boolean = true,
+        usePublicDns: Boolean = false
+    ): String {
+        val safeMtu = mtuOverride.coerceIn(1280, 1420)
+        val lines = normalizedText.lines()
+        val out = mutableListOf<String>()
+
+        var section = ""
+        var sawMtu = false
+        var sawDns = false
+        var peerHasKeepalive = false
+        var hasSeenPeer = false
+
+        fun flushPeerKeepaliveIfNeeded() {
+            if (section == "peer" && !peerHasKeepalive && keepaliveSeconds > 0) {
+                out.add("PersistentKeepalive = $keepaliveSeconds")
+            }
+        }
+
+        fun flushInterfaceDefaultsIfNeeded() {
+            if (section == "interface") {
+                if (!sawMtu) {
+                    out.add("MTU = $safeMtu")
+                    sawMtu = true
+                }
+                if (!sawDns && usePublicDns) {
+                    out.add("DNS = 1.1.1.1, 8.8.8.8")
+                    sawDns = true
+                }
+            }
+        }
+
+        for (raw in lines) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            if (line.equals("[Interface]", ignoreCase = true)) {
+                flushPeerKeepaliveIfNeeded()
+                section = "interface"
+                out.add(line)
+                continue
+            }
+            if (line.equals("[Peer]", ignoreCase = true)) {
+                flushInterfaceDefaultsIfNeeded()
+                flushPeerKeepaliveIfNeeded()
+                section = "peer"
+                hasSeenPeer = true
+                peerHasKeepalive = false
+                out.add(line)
+                continue
+            }
+            if (line.startsWith("#") || line.startsWith(";")) {
+                out.add(line)
+                continue
+            }
+
+            val eqIdx = line.indexOf('=')
+            if (eqIdx <= 0) {
+                out.add(line)
+                continue
+            }
+            val key = line.substring(0, eqIdx).trim()
+            val value = line.substring(eqIdx + 1).trim()
+            val keyLower = key.lowercase()
+
+            when {
+                section == "interface" && keyLower == "mtu" -> {
+                    sawMtu = true
+                    out.add("MTU = $safeMtu")
+                }
+                section == "interface" && keyLower == "address" && ipv4Only -> {
+                    val v4 = filterIpv4List(value)
+                    out.add("Address = ${if (v4.isNotEmpty()) v4.joinToString(", ") else value}")
+                }
+                section == "interface" && keyLower == "dns" -> {
+                    sawDns = true
+                    if (usePublicDns) {
+                        out.add("DNS = 1.1.1.1, 8.8.8.8")
+                    } else if (ipv4Only) {
+                        val v4 = filterIpv4List(value)
+                        if (v4.isNotEmpty()) {
+                            out.add("DNS = ${v4.joinToString(", ")}")
+                        } else {
+                            out.add("DNS = 1.1.1.1, 8.8.8.8")
+                        }
+                    } else {
+                        out.add("DNS = $value")
+                    }
+                }
+                section == "peer" && keyLower == "allowedips" && ipv4Only -> {
+                    val v4 = filterIpv4List(value)
+                    out.add("AllowedIPs = ${if (v4.isNotEmpty()) v4.joinToString(", ") else value}")
+                }
+                section == "peer" && keyLower == "persistentkeepalive" -> {
+                    peerHasKeepalive = true
+                    val parsed = value.toIntOrNull()
+                    if (parsed == null || parsed <= 0) {
+                        out.add("PersistentKeepalive = $keepaliveSeconds")
+                    } else {
+                        out.add("PersistentKeepalive = $parsed")
+                    }
+                }
+                else -> out.add(line)
+            }
+        }
+
+        if (section == "interface") {
+            flushInterfaceDefaultsIfNeeded()
+        } else if (hasSeenPeer) {
+            flushPeerKeepaliveIfNeeded()
+        }
+        return out.joinToString("\n")
+    }
+
+    private fun filterIpv4List(csv: String): List<String> =
+        csv.split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.contains(':') }
 
     fun parseEndpoint(endpoint: String): Pair<String, Int>? {
         val trimmed = endpoint.trim()

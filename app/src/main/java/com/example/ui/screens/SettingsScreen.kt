@@ -1,9 +1,8 @@
 package com.example.ui.screens
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -30,7 +29,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CleaningServices
@@ -92,16 +90,12 @@ import com.example.ui.components.LanguagePickerDialog
 import com.example.ui.components.NexaLogoMark
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.JetBrainsMono
+import com.example.manager.WebViewPasskeyHelper
 import com.example.ui.theme.NexaDangerRed
 import com.example.ui.theme.NexaSecureGreen
+import com.example.ui.theme.NexaWarningAmber
 import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.BrowserViewModel
-
-private tailrec fun Context.findSettingsActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext?.findSettingsActivity()
-    else -> null
-}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -118,13 +112,12 @@ fun SettingsScreen(
     onOpenVpn: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val activity = remember(context) { context.findSettingsActivity() }
+    val passkeyDiagnostics = remember(context) { WebViewPasskeyHelper.getDiagnostics(context) }
     val adBlockStats by viewModel.adBlockStats.collectAsStateWithLifecycle()
     val blockedRequestsLog by viewModel.blockedRequestsLog.collectAsStateWithLifecycle()
     val savedCredentials by viewModel.savedCredentials.collectAsStateWithLifecycle()
     val extensions by viewModel.extensions.collectAsStateWithLifecycle()
     val vpnState by viewModel.vpnState.collectAsStateWithLifecycle()
-    val googleAuthState by viewModel.googleAuthState.collectAsStateWithLifecycle()
 
     var showClearDataDialog by remember { mutableStateOf(false) }
     var showCustomSearchDialog by remember { mutableStateOf(false) }
@@ -569,98 +562,83 @@ fun SettingsScreen(
                 }
             }
 
-            // 7. Аккаунты (Google Sign-In / Passkeys / 2FA + менеджер паролей)
+            // 7. Ключи доступа и пароли (Passkeys / WebAuthn + менеджер паролей)
             item {
-                SettingsSectionCard(title = "Аккаунты", icon = Icons.Default.AccountCircle) {
-                    val session = googleAuthState.session
-                    if (session != null) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(
-                                    text = session.displayName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = session.email,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "Выполнен официальный вход Google (Passkeys и 2FA защищены Google).",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = NexaSecureGreen
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = { viewModel.signOutGoogle(activity) },
-                            enabled = !googleAuthState.isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_google_sign_out_btn")
-                        ) {
-                            Text("Выйти из аккаунта Google")
-                        }
-                    } else {
-                        Text(
-                            text = "Вход через официальный Android Credential Manager с поддержкой ключей доступа (Passkeys), биометрии и двухфакторной аутентификации Google (2FA).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Button(
-                            onClick = {
-                                if (activity != null) {
-                                    viewModel.signInWithGoogle(activity)
-                                }
-                            },
-                            enabled = !googleAuthState.isBusy && activity != null,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_google_sign_in_btn")
-                        ) {
-                            if (googleAuthState.isBusy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            Text("Войти через Google (Passkey / 2FA)")
-                        }
-                        if (!googleAuthState.isConfigured) {
+                SettingsSectionCard(title = "Ключи доступа и пароли", icon = Icons.Default.Key) {
+                    val statusTint = when {
+                        passkeyDiagnostics.isBrowserModeActive -> NexaSecureGreen
+                        passkeyDiagnostics.isFeatureSupported -> NexaWarningAmber
+                        else -> NexaDangerRed
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = "Требуется настроить OAuth Web Client ID (GOOGLE_WEB_CLIENT_ID) в Secrets / .env перед сборкой.",
+                                text = passkeyDiagnostics.statusLabelRu,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = statusTint
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = passkeyDiagnostics.webViewSummaryRu,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 6.dp)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Вход в аккаунт Google внутри браузера отключён — для сайтов используется системный Android Credential Manager. Сторонние менеджеры ключей (Bitwarden, KeePassDX и др.) работают напрямую; для Google Password Manager иногда требуется обновление WebView или системный браузер.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
 
-                    googleAuthState.statusMessage?.let { msg ->
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = NexaSecureGreen,
-                            modifier = Modifier.padding(top = 6.dp)
-                        )
-                    }
-                    googleAuthState.errorMessage?.let { err ->
-                        Text(
-                            text = err,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = NexaDangerRed,
-                            modifier = Modifier.padding(top = 6.dp)
-                        )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val pkg = passkeyDiagnostics.webViewPackageName?.takeIf { it.isNotBlank() }
+                                    ?: "com.google.android.webview"
+                                val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"))
+                                val webIntent = Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://play.google.com/store/apps/details?id=$pkg")
+                                )
+                                runCatching { context.startActivity(marketIntent) }
+                                    .onFailure { runCatching { context.startActivity(webIntent) } }
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_update_webview_btn")
+                        ) {
+                            Text("Обновить WebView", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val autofillIntent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
+                                    data = Uri.parse("package:${context.packageName}")
+                                }
+                                runCatching { context.startActivity(autofillIntent) }
+                                    .onFailure {
+                                        runCatching { context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)) }
+                                            .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } }
+                                    }
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_passkey_provider_btn")
+                        ) {
+                            Text("Провайдер ключей", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))

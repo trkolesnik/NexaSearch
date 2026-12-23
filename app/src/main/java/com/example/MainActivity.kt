@@ -633,9 +633,20 @@ private fun NexaSearchRoot(
                         }
                     },
                     onSelectServer = { viewModel.vpnManager.selectServer(it) },
+                    onSelectFastestServer = {
+                        val consentIntent = viewModel.vpnManager.needsVpnPermissionIntent()
+                        if (consentIntent != null && vpnState.status == VpnStatus.DISCONNECTED) {
+                            viewModel.vpnManager.selectFastestServer(autoConnectIfDisconnected = false)
+                        } else {
+                            viewModel.vpnManager.selectFastestServer(autoConnectIfDisconnected = true)
+                        }
+                    },
                     onMeasurePings = { viewModel.vpnManager.measureAllServerPings() },
                     onRefreshIp = { viewModel.vpnManager.refreshExternalIp() },
                     onAutoReconnectChange = { viewModel.vpnManager.setAutoReconnect(it) },
+                    onMtuChange = { viewModel.vpnManager.setMtu(it) },
+                    onIpv4OnlyChange = { viewModel.vpnManager.setIpv4Only(it) },
+                    onUsePublicDnsChange = { viewModel.vpnManager.setUsePublicDns(it) },
                     onImportUri = { viewModel.importVpnConfigUri(it) },
                     onImportRawText = { name, rawConf -> viewModel.importVpnConfigText(name, rawConf) },
                     onDeleteServer = { viewModel.vpnManager.deleteCustomServer(it) }

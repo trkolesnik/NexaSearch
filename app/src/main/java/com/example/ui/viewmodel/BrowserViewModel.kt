@@ -47,8 +47,6 @@ import com.example.data.prefs.WallpaperPreset
 import com.example.manager.BlockedRequestEntry
 import com.example.manager.BookmarkExchangeHelper
 import com.example.manager.DownloadEvent
-import com.example.manager.GoogleAuthManager
-import com.example.manager.GoogleAuthUiState
 import com.example.manager.SearchSuggestion
 import com.example.manager.TranslationLanguage
 import com.example.manager.TranslationManager
@@ -171,8 +169,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     val extensionManager = app.extensionManager
     val vpnManager = app.vpnManager
     val vpnState: StateFlow<VpnUiState> = vpnManager.state
-    val googleAuthManager: GoogleAuthManager = app.googleAuthManager
-    val googleAuthState: StateFlow<GoogleAuthUiState> = googleAuthManager.state
     val adBlockStats = adBlockManager.stats
     val blockedRequestsLog: StateFlow<List<BlockedRequestEntry>> = adBlockManager.blockedLog
     val webViewPool = WebViewPoolManager(application)
@@ -2445,12 +2441,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun setAskDownloadLocation(ask: Boolean) = viewModelScope.launch { settingsManager.updateAskDownloadLocation(ask) }
     fun setAutoOpenDownloads(enabled: Boolean) = viewModelScope.launch { settingsManager.updateAutoOpenDownloads(enabled) }
     fun setAutoTranslateEnabled(enabled: Boolean) = viewModelScope.launch { settingsManager.updateAutoTranslateEnabled(enabled) }
-    fun signInWithGoogle(activity: android.app.Activity) = viewModelScope.launch {
-        googleAuthManager.signInWithGoogle(activity)
-    }
-    fun signOutGoogle(activity: android.app.Activity? = null) = viewModelScope.launch {
-        googleAuthManager.signOut(activity)
-    }
     fun setPasswordSavingEnabled(enabled: Boolean) = viewModelScope.launch { settingsManager.updatePasswordSavingEnabled(enabled) }
     fun setPasswordAutofillEnabled(enabled: Boolean) = viewModelScope.launch { settingsManager.updatePasswordAutofillEnabled(enabled) }
     fun setBackgroundMediaPlayback(enabled: Boolean) = viewModelScope.launch {

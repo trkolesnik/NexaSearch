@@ -69,6 +69,7 @@ import com.example.data.db.ExtensionEntity
 import com.example.data.db.SitePermissionEntity
 import com.example.data.prefs.BrowserSettings
 import com.example.data.prefs.UserAgentPreset
+import com.example.manager.WebViewPasskeyHelper
 import com.example.ui.model.BrowserTab
 import com.example.ui.theme.resolveIsDarkTheme
 import com.example.ui.viewmodel.BrowserViewModel
@@ -318,6 +319,7 @@ fun NexaWebViewContainer(
             }
         }
         applyWebDarkening(webView.settings, false)
+        WebViewPasskeyHelper.enableForBrowser(webView)
         if (effectiveJsEnabled && !webView.url.isNullOrBlank()) {
             webView.evaluateJavascript(
                 NexaWebScripts.buildColorSchemeSyncJs(isDark = prefersDarkWeb),

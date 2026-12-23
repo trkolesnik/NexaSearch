@@ -89,6 +89,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.db.ExtensionEntity
 import com.example.manager.WebAppInstallHelper
+import com.example.manager.WebViewPasskeyHelper
 import com.example.ui.browser.NexaWebScripts
 import com.example.ui.theme.NexaSearchTheme
 import com.example.ui.theme.NexaSecureGreen
@@ -231,6 +232,7 @@ private fun WebAppContent(
             }
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            WebViewPasskeyHelper.enableForBrowser(this)
         }
     }
 

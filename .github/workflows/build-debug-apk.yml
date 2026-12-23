@@ -60,8 +60,6 @@ jobs:
           fi
 
       - name: Build Debug APK
-        env:
-          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
         run: |
           chmod +x ./gradlew
           ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache

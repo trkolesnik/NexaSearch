@@ -44,8 +44,8 @@ import com.example.data.db.TabEntity
 import com.example.data.prefs.SearchEngine
 import com.example.data.prefs.SettingsManager
 import com.example.manager.AdBlockManager
-import com.example.manager.GoogleAuthManager
-import com.example.manager.GoogleAccountSession
+import com.example.manager.WebViewPasskeyDiagnostics
+import com.example.manager.WebViewPasskeyHelper
 import com.example.manager.AdBlockStats
 import com.example.manager.BlockedCategory
 import com.example.manager.BlockedRequestEntry
@@ -1119,62 +1119,80 @@ class NexaBrowserUnitTest {
     }
 
     @Test
-    fun `google auth manager validates client id encrypts session and maps errors cleanly`() {
-        val crypto = PasswordCryptoHelper(context)
-        val manager = GoogleAuthManager(context, crypto, serverClientIdProvider = { "" })
+    fun `vpn connection optimizations set safe mtu keepalive ipv4only and optional dns`() {
+        val raw = """
+            [Interface]
+            PrivateKey = ADbZtxdkv5fURBbFF/PgZPfapgGVI2F6Umuk7X7HTWo=
+            Address = 10.2.0.2/32, 2a07:b944::2:2/128
+            DNS = 10.2.0.1, 2a07:b944::2:1
+            MTU = 1420
+            [Peer]
+            PublicKey = NvI/5pdrQAeqfu1OUOBkWkerh9dPkDP0cePaKOTjo2s=
+            Endpoint = 185.184.195.52:51820
+            AllowedIPs = 0.0.0.0/0, ::/0
+        """.trimIndent()
 
-        assertFalse(manager.isConfigured())
-        assertFalse(GoogleAuthManager.isValidClientId(""))
-        assertFalse(GoogleAuthManager.isValidClientId("YOUR_CLIENT_ID.apps.googleusercontent.com"))
-        assertTrue(GoogleAuthManager.isValidClientId("123456-abc.apps.googleusercontent.com"))
+        val optimized = AwgConfigParser.applyConnectionOptimizations(
+            normalizedText = raw,
+            mtuOverride = 1280,
+            keepaliveSeconds = 25,
+            ipv4Only = true,
+            usePublicDns = false
+        )
+        assertTrue(optimized.contains("MTU = 1280"))
+        assertTrue(optimized.contains("Address = 10.2.0.2/32"))
+        assertFalse(optimized.contains("2a07:b944"))
+        assertTrue(optimized.contains("DNS = 10.2.0.1"))
+        assertTrue(optimized.contains("AllowedIPs = 0.0.0.0/0"))
+        assertFalse(optimized.contains("::/0"))
+        assertTrue(optimized.contains("PersistentKeepalive = 25"))
 
-        // Save, reload, and clear encrypted session metadata (no passwords/OTP stored)
-        val futureExp = System.currentTimeMillis() + 3_600_000L
-        val session = GoogleAccountSession(
-            accountId = "sub_123",
-            email = "user@example.com",
-            displayName = "Test User",
-            photoUrl = null,
-            expiresAtMs = futureExp
+        val withPublicDns = AwgConfigParser.applyConnectionOptimizations(
+            normalizedText = raw,
+            mtuOverride = 1360,
+            keepaliveSeconds = 25,
+            ipv4Only = false,
+            usePublicDns = true
         )
-        manager.saveSession(session)
-        val loaded = manager.loadSession()
-        assertNotNull(loaded)
-        assertEquals("sub_123", loaded?.accountId)
-        assertEquals("user@example.com", loaded?.email)
-        assertEquals("Test User", loaded?.displayName)
-        assertFalse(loaded!!.isExpired())
-        assertTrue(loaded.isExpired(futureExp + 1000L))
-        manager.clearSession()
-        assertNull(manager.loadSession())
+        assertTrue(withPublicDns.contains("MTU = 1360"))
+        assertTrue(withPublicDns.contains("DNS = 1.1.1.1, 8.8.8.8"))
+        assertTrue(withPublicDns.contains("::/0"))
 
-        // JWT claim parsing
-        val payload = android.util.Base64.encodeToString(
-            """{"sub":"g-42","email":"dev@example.com","name":"Dev","exp":1893456000}""".toByteArray(),
-            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-        )
-        val claims = GoogleAuthManager.parseJwtClaims("header.$payload.sig")
-        assertEquals("g-42", claims.subject)
-        assertEquals("dev@example.com", claims.email)
-        assertEquals("Dev", claims.name)
-        assertEquals(1893456000L, claims.expiresAtEpochSec)
+        val defaults = VpnUiState()
+        assertEquals(1280, defaults.mtu)
+        assertTrue(defaults.ipv4Only)
+        assertFalse(defaults.usePublicDns)
+    }
 
-        // Error mapping produces localized Russian guidance
-        assertTrue(
-            GoogleAuthManager.mapCredentialError(
-                androidx.credentials.exceptions.GetCredentialCancellationException("cancelled")
-            ).contains("отменён")
+    @Test
+    fun `passkey diagnostics accurately describe browser app and unsupported modes`() {
+        val browserOk = WebViewPasskeyDiagnostics(
+            isFeatureSupported = true,
+            activeSupportMode = androidx.webkit.WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER,
+            webViewPackageName = "com.google.android.webview",
+            webViewVersionName = "131.0.6778.100"
         )
-        assertTrue(
-            GoogleAuthManager.mapCredentialError(
-                androidx.credentials.exceptions.NoCredentialException("none")
-            ).contains("Passkey")
+        assertTrue(browserOk.isBrowserModeActive)
+        assertTrue(browserOk.statusLabelRu.contains("включены"))
+        assertTrue(browserOk.webViewSummaryRu.contains("131.0"))
+
+        val appOnly = WebViewPasskeyDiagnostics(
+            isFeatureSupported = true,
+            activeSupportMode = androidx.webkit.WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP,
+            webViewPackageName = "com.google.android.webview",
+            webViewVersionName = "128.0.0.0"
         )
-        assertTrue(
-            GoogleAuthManager.mapCredentialError(
-                java.net.UnknownHostException("offline")
-            ).contains("сети")
+        assertFalse(appOnly.isBrowserModeActive)
+        assertTrue(appOnly.statusLabelRu.contains("Ограниченный"))
+
+        val unsupported = WebViewPasskeyDiagnostics(
+            isFeatureSupported = false,
+            activeSupportMode = androidx.webkit.WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_NONE,
+            webViewPackageName = null,
+            webViewVersionName = null
         )
+        assertFalse(unsupported.isBrowserModeActive)
+        assertTrue(unsupported.statusLabelRu.contains("Не поддерживается"))
     }
 
     @Test
