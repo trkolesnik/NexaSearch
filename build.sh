@@ -99,7 +99,7 @@ echo "[OK] Keystore: $KEYSTORE_FILE"
 # 9. Сборка проекта
 echo ""
 echo ">>> Запуск Gradle assembleDebug..."
-$GRADLE_CMD :app:assembleDebug --no-daemon --max-workers=2 $AAPT2_FLAG
+$GRADLE_CMD :app:assembleDebug --no-daemon --no-configuration-cache --max-workers=2 $AAPT2_FLAG
 
 DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
 if [ ! -f "$DEBUG_APK" ]; then
